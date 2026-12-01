@@ -25,7 +25,7 @@ The server listens on host loopback port 8080. Point an HTTPS reverse proxy at `
 
 Login, logout and mailbox changes require a browser `Origin` matching the configured scheme, hostname and port. The reverse proxy should pass this header through. The Worker authenticates independently with its bearer token and can deliver to a different hostname.
 
-Compose mounts a named volume at `/data`. Keep the volume when replacing the container. To update a pinned deployment, change the image tag before running the two commands above.
+Compose mounts a named volume at `/data`. Keep the volume when replacing the container. Before upgrading an existing deployment, update its `compose.yaml`, set `ROOKERY_ORIGIN` in `.env`, and take a [database backup](#back-up-and-restore). The server adds the notification queue to the existing mailbox on startup. To update a pinned deployment, change the image tag before running the two commands above.
 
 ## Connect Cloudflare Email Routing
 
@@ -52,6 +52,31 @@ In **Email Routing → Routing rules**, first point a single named address at th
 The Worker sends the raw MIME message and SMTP envelope addresses using its own bearer credential. Rookery returns HTTP 201 after SQLite commits the envelope, original message and pending parsing state. A background task in the same process decodes the message and resumes pending work after a restart.
 
 If the server is offline or cannot acknowledge durable receipt, the Worker raises an error. Cloudflare returns a temporary SMTP failure and the sending mail server chooses its retry schedule. A lost acknowledgment can result in duplicate mail. Message-ID is supplied by the sender and can be missing or reused. Rookery preserves distinct deliveries. [Cloudflare error and redelivery handling](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/#error-handling)
+
+## New mail notifications
+
+Rookery can send new mail notifications to an iPhone through [Bark](https://github.com/Finb/Bark). Install Bark, allow notifications, and copy the device key from the example push address displayed in the app. For an address like `https://api.day.app/YOUR_KEY/example`, the key is `YOUR_KEY`. Add these settings to your Compose `.env` and run `docker compose up -d` to apply them.
+
+```dotenv
+ROOKERY_NOTIFICATION_BACKEND=bark
+ROOKERY_BARK_DEVICE_KEY=your-device-key
+```
+
+Each alert shows the subject, sender and actual delivery address, including aliases and blind copies. Tapping it opens the message in the web inbox and prompts for the inbox password if needed. Rookery uses `ROOKERY_ORIGIN` for the message link and notification icon. The icon requires iOS 15 or later and must be reachable from the phone. The Bark service receives the displayed fields. Enable the optional plain-text excerpt only if you want it sent with the alert. [Bark notification options](https://github.com/Finb/Bark/blob/master/docs/en-us/params.md)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ROOKERY_NOTIFICATION_BACKEND` | `disabled` | Set to `bark` to enable delivery. |
+| `ROOKERY_NOTIFICATION_PREVIEW` | `false` | Include a short plain-text excerpt. This must be enabled both when the mail arrives and when the alert is sent. |
+| `ROOKERY_BARK_DEVICE_KEY` | Required for Bark | Device key registered with the selected Bark server. |
+| `ROOKERY_BARK_SERVER_URL` | `https://api.day.app` | Base URL of the Bark server. A self-hosted instance can include a path prefix. Use HTTPS for public connections, or HTTP on a trusted private network. |
+| `ROOKERY_BARK_GROUP` | `Rookery` | Group name in Notification Center and Bark. |
+| `ROOKERY_BARK_SOUND` | Bark default | Optional Bark sound name, such as `minuet`. |
+| `ROOKERY_BARK_LEVEL` | Bark default | Optional interruption level. Choose `active`, `passive` or `timeSensitive`. |
+
+SQLite queues an alert with each new delivery while notifications are enabled. The [notification dispatcher](src/notification.rs) sends it once MIME processing finishes. If parsing fails, the alert uses the SMTP envelope. Disabling the backend pauses queued alerts. Enabling it resumes those alerts and covers new deliveries from that point onward.
+
+Rookery acknowledges durable mail storage independently of Bark. A transient push failure can trigger up to five attempts in total, with longer waits between attempts. Rookery honors a provider's longer retry interval up to one day and ends the alert if the provider requests a longer delay. The queue survives a restart, and each retry uses the same Bark notification ID. Device or configuration errors from the provider are logged with the message ID. Mail remains available in the inbox if an alert cannot be sent.
 
 ## Server configuration
 
@@ -83,14 +108,14 @@ Keep the archive, Compose environment and Worker secrets in protected storage. T
 
 ```sh
 docker compose -p rookery-restored run --rm --no-deps -T --entrypoint tar rookery -C /data -xf - < "$backup"
-ROOKERY_PORT=8081 docker compose -p rookery-restored up -d
+ROOKERY_NOTIFICATION_BACKEND=disabled ROOKERY_PORT=8081 docker compose -p rookery-restored up -d
 ```
 
-Point the HTTPS reverse proxy to the restored instance when ready.
+Point the HTTPS reverse proxy to the restored instance when ready. Reapply its notification configuration when switching over so only the active instance sends queued alerts.
 
 ## Build and release
 
-Use Node.js 24 or newer, Rust 1.98 or newer, and a native C compiler for bundled SQLite. From the repository root, build the React frontend before compiling the server.
+Use Node.js 24 or newer, Rust 1.98 or newer, and a native C compiler for bundled SQLite. Linux builds also require pkg-config and the OpenSSL development headers for outbound HTTPS. From the repository root, build the React frontend before compiling the server.
 
 ```sh
 npm --prefix web ci --include=dev
