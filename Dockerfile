@@ -16,7 +16,10 @@ RUN cargo build --locked --release --bin rookery
 
 FROM debian:trixie-slim
 
-RUN install -d -m 0750 -o 10001 -g 10001 /data
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -m 0750 -o 10001 -g 10001 /data
 COPY --from=build /app/target/release/rookery /usr/local/bin/rookery
 
 ENV ROOKERY_BIND=0.0.0.0:8080 \

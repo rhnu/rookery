@@ -2,6 +2,7 @@ mod api;
 mod auth;
 mod config;
 mod mime;
+mod notification;
 mod origin;
 mod store;
 mod web;
@@ -9,11 +10,20 @@ mod web;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use tokio::{net::TcpListener, sync::Notify};
+use tokio::{
+    net::TcpListener,
+    sync::{Notify, oneshot},
+};
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 
-use crate::{api::App, auth::Auth, config::Config, store::Store};
+use crate::{
+    api::App,
+    auth::Auth,
+    config::Config,
+    notification::Notifications,
+    store::{NotificationMode, Store},
+};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -25,7 +35,11 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     let config = Config::from_env()?;
-    let store = Store::open(&config.database).context("open mailbox")?;
+    let mode = config
+        .notifications
+        .as_ref()
+        .map_or(NotificationMode::Disabled, Notifications::mode);
+    let store = Store::open(&config.database, mode).context("open mailbox")?;
     let notify = Arc::new(Notify::new());
     let app = App {
         auth: Auth::new(&config.password, &config.token, config.origin.is_https()),
@@ -38,20 +52,39 @@ async fn main() -> Result<()> {
         .await
         .context("bind HTTP listener")?;
     info!(address = %listener.local_addr()?, database = %config.database.display(), "starting Rookery");
-    let parser = tokio::spawn(parse_pending(store, notify));
+    let (stop, stopping) = oneshot::channel();
+    let parsed = Arc::new(Notify::new());
+    let notifier = config
+        .notifications
+        .map(|service| service.start(store.clone(), parsed.clone(), stopping));
+    let parser = tokio::spawn(parse_pending(
+        store,
+        notify,
+        notifier.as_ref().map(|_| parsed),
+    ));
     let result = axum::serve(listener, api::router(app))
         .with_graceful_shutdown(shutdown_signal())
         .await;
     parser.abort();
+    let _ = stop.send(());
+    if let Some(notifier) = notifier
+        && let Err(cause) = notifier.await
+    {
+        error!(?cause, "notification task stopped unexpectedly");
+    }
     result.context("serve HTTP")
 }
 
 /// Work starts from committed records, including any left by the previous process.
-async fn parse_pending(store: Store, notify: Arc<Notify>) {
+async fn parse_pending(store: Store, notify: Arc<Notify>, parsed: Option<Arc<Notify>>) {
     loop {
         let store = store.clone();
         match tokio::task::spawn_blocking(move || store.process_next()).await {
-            Ok(Ok(true)) => continue,
+            Ok(Ok(true)) => {
+                if let Some(parsed) = &parsed {
+                    parsed.notify_one();
+                }
+            }
             Ok(Ok(false)) => notify.notified().await,
             Ok(Err(cause)) => {
                 error!(?cause, "could not process the next stored message");

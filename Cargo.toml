@@ -13,8 +13,10 @@ anyhow = "1"
 axum = "0.8"
 getrandom = "0.4"
 hex = "0.4"
+httpdate = "1"
 mail-parser = { version = "1", features = ["full_encoding"] }
 percent-encoding = "2"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 rust-embed = { version = "8.14", features = ["debug-embed", "deterministic-timestamps", "mime-guess"] }
 serde = { version = "1", features = ["derive"] }

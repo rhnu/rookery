@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, TransactionBehavior};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const INITIAL_SCHEMA: &str = "
     CREATE TABLE folders (
@@ -51,6 +51,18 @@ const INITIAL_SCHEMA: &str = "
     CREATE INDEX messages_pending ON messages (id) WHERE status = 'pending';
 ";
 
+const NOTIFICATION_SCHEMA: &str = "
+    CREATE TABLE notification_queue (
+        message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+        available_at INTEGER NOT NULL DEFAULT (unixepoch()),
+        include_preview INTEGER NOT NULL CHECK (include_preview IN (0, 1)),
+        preview TEXT
+    ) STRICT;
+
+    CREATE INDEX notifications_by_availability ON notification_queue (available_at, message_id);
+";
+
 pub(super) fn initialize(connection: &mut Connection) -> Result<()> {
     let journal_mode = connection
         .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))
@@ -66,17 +78,22 @@ pub(super) fn initialize(connection: &mut Connection) -> Result<()> {
     let version: i64 = transaction
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .context("read mailbox schema version")?;
-    match version {
-        0 => {
-            transaction
-                .execute_batch(INITIAL_SCHEMA)
-                .context("create mailbox schema")?;
-            transaction
-                .pragma_update(None, "user_version", SCHEMA_VERSION)
-                .context("set mailbox schema version")?;
-        }
-        SCHEMA_VERSION => {}
-        _ => anyhow::bail!("Unsupported mailbox schema version {version}"),
+    ensure!(
+        (0..=SCHEMA_VERSION).contains(&version),
+        "Unsupported mailbox schema version {version}"
+    );
+    if version == 0 {
+        transaction
+            .execute_batch(INITIAL_SCHEMA)
+            .context("create mailbox schema")?;
+    }
+    if version < 2 {
+        transaction
+            .execute_batch(NOTIFICATION_SCHEMA)
+            .context("create notification queue")?;
+        transaction
+            .pragma_update(None, "user_version", SCHEMA_VERSION)
+            .context("set mailbox schema version")?;
     }
     transaction.commit().context("commit mailbox migration")
 }

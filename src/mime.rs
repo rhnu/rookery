@@ -1,17 +1,20 @@
 use std::{borrow::Cow, collections::HashMap};
 
 use ammonia::{Builder, UrlRelative};
-use mail_parser::{Message, MessageParser, PartKind, html_to_text};
+use mail_parser::{Message, MessageParser, PartKind, html_to_text, preview_html, preview_text};
 use thiserror::Error;
 
 #[cfg(test)]
 mod tests;
+
+const NOTIFICATION_PREVIEW_BYTES: usize = 200;
 
 pub(crate) struct ParsedMessage {
     pub sender: Option<String>,
     pub subject: String,
     pub text: Option<String>,
     pub html: Option<String>,
+    pub preview: Option<String>,
     pub attachments: Vec<ParsedAttachment>,
 }
 
@@ -41,9 +44,23 @@ impl ParsedMessage {
 }
 
 /// Decodes a message and permits inert formatting and explicit web links in its preview.
-pub(crate) fn parse(raw: &[u8]) -> Result<ParsedMessage, ParseError> {
+pub(crate) fn parse(raw: &[u8], include_preview: bool) -> Result<ParsedMessage, ParseError> {
     let message = MessageParser::new().parse(raw).ok_or(ParseError)?;
-    let text_parts = message.text_bodies().collect::<Vec<_>>();
+    let mut text_parts = Vec::new();
+    let mut preview = None;
+    for (index, part) in message.text_body().enumerate() {
+        let Some(text) = message.body_text(index) else {
+            continue;
+        };
+        // The parser's text view can contain conversions of unsanitized HTML.
+        if include_preview && preview.is_none() && matches!(part.kind(), PartKind::Text) {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                preview = Some(preview_text(trimmed, NOTIFICATION_PREVIEW_BYTES).into_owned());
+            }
+        }
+        text_parts.push(text);
+    }
     let text = (!text_parts.is_empty()).then(|| text_parts.join("\n"));
     let has_html = message
         .html_body()
@@ -56,6 +73,15 @@ pub(crate) fn parse(raw: &[u8]) -> Result<ParsedMessage, ParseError> {
             .collect::<Vec<_>>()
             .join("\n")
     });
+    if include_preview
+        && preview.is_none()
+        && let Some(html) = &html
+    {
+        let text = preview_html(html, NOTIFICATION_PREVIEW_BYTES);
+        if !text.is_empty() {
+            preview = Some(text);
+        }
+    }
 
     let attachments = message
         .attachments()
@@ -84,6 +110,7 @@ pub(crate) fn parse(raw: &[u8]) -> Result<ParsedMessage, ParseError> {
         subject: message.subject().unwrap_or_default().to_owned(),
         text,
         html,
+        preview,
         attachments,
     })
 }

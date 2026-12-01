@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
 
-use super::Store;
+use super::{NotificationMode, Store};
 use crate::mime;
 
 impl Store {
@@ -21,6 +21,15 @@ impl Store {
                 params![id, raw],
             )
             .with_context(|| format!("record original MIME for message {id}"))?;
+        if !matches!(self.notification_mode, NotificationMode::Disabled) {
+            let include_preview = matches!(self.notification_mode, NotificationMode::WithPreview);
+            transaction
+                .execute(
+                    "INSERT INTO notification_queue (message_id, include_preview) VALUES (?, ?)",
+                    params![id, include_preview],
+                )
+                .with_context(|| format!("enqueue notification for message {id}"))?;
+        }
         transaction
             .commit()
             .with_context(|| format!("commit delivery {id}"))?;
@@ -30,23 +39,24 @@ impl Store {
     /// Parses the oldest pending delivery and saves its contents in one commit.
     pub fn process_next(&self) -> Result<bool> {
         let mut connection = self.connect()?;
-        let delivery: Option<(i64, Vec<u8>)> = connection
+        let delivery: Option<(i64, Vec<u8>, bool)> = connection
             .query_row(
-                "SELECT messages.id, message_sources.raw
-             FROM messages JOIN message_sources ON message_sources.message_id = messages.id
-             WHERE messages.status = 'pending' ORDER BY messages.id LIMIT 1",
+                "SELECT m.id, src.raw, coalesce(q.include_preview, 0)
+             FROM messages m JOIN message_sources src ON src.message_id = m.id
+             LEFT JOIN notification_queue q ON q.message_id = m.id
+             WHERE m.status = 'pending' ORDER BY m.id LIMIT 1",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .context("read next pending message")?;
-        let Some((id, raw)) = delivery else {
+        let Some((id, raw, include_preview)) = delivery else {
             return Ok(false);
         };
 
         // Parsing may be slow. The connection acquires its write lock only after decoding.
         let message =
-            match mime::parse(&raw) {
+            match mime::parse(&raw, include_preview) {
                 Ok(message) => message,
                 Err(error) => {
                     let affected = connection.execute(
@@ -83,6 +93,17 @@ impl Store {
                 ],
             )
             .with_context(|| format!("update parsed message {id}"))?;
+
+        if affected != 0
+            && let Some(preview) = &message.preview
+        {
+            transaction
+                .execute(
+                    "UPDATE notification_queue SET preview = ? WHERE message_id = ?",
+                    params![preview, id],
+                )
+                .with_context(|| format!("record notification preview for message {id}"))?;
+        }
 
         if affected != 0 && !message.attachments.is_empty() {
             let mut statement = transaction

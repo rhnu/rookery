@@ -1,3 +1,4 @@
+mod notifications;
 mod processing;
 mod schema;
 
@@ -12,6 +13,10 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, ToSql, params};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub(crate) use notifications::{
+    MAX_NOTIFICATION_ATTEMPTS, NotificationJob, NotificationMode, NotificationOutcome,
+};
+
 const PAGE_SIZE: i64 = 50;
 const SUMMARY_COLUMNS: &str = "id, coalesce(header_sender, envelope_sender) AS sender,
     recipient, subject, received_at, is_read, starred,
@@ -23,6 +28,7 @@ const SUMMARY_COLUMNS: &str = "id, coalesce(header_sender, envelope_sender) AS s
 #[derive(Clone)]
 pub struct Store {
     path: PathBuf,
+    notification_mode: NotificationMode,
 }
 
 #[derive(Debug, Error)]
@@ -116,7 +122,7 @@ impl MailboxView {
 }
 
 impl Store {
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: &Path, notification_mode: NotificationMode) -> Result<Self> {
         let path = std::path::absolute(path).context("resolve mailbox database path")?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
@@ -128,7 +134,10 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
         )?;
         schema::initialize(&mut connection).context("initialize mailbox database")?;
-        Ok(Self { path })
+        Ok(Self {
+            path,
+            notification_mode,
+        })
     }
 
     fn connect(&self) -> Result<Connection> {
