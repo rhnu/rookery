@@ -1,0 +1,363 @@
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, FromRequest, Path, Query, Request, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+use tracing::{debug, error, info};
+
+use crate::{
+    auth::Auth,
+    store::{ListQuery, MessageChange, Store, StoreError},
+};
+
+const MAX_EMAIL_BYTES: usize = 25 * 1024 * 1024;
+const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self' about:; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'";
+
+#[derive(Clone)]
+pub struct App {
+    pub auth: Auth,
+    pub store: Store,
+    pub pending: Arc<Notify>,
+    pub log_requests: bool,
+}
+
+impl App {
+    /// Keep blocking SQLite work off the asynchronous HTTP executor.
+    async fn database<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(Store) -> Result<T> + Send + 'static,
+    ) -> ApiResult<T> {
+        let store = self.store.clone();
+        Ok(tokio::task::spawn_blocking(move || operation(store))
+            .await
+            .context("mailbox task did not finish")??)
+    }
+}
+
+pub fn router(app: App) -> Router {
+    let mailbox = Router::new()
+        .route("/api/logout", post(logout))
+        .route("/api/folders", get(folders).post(create_folder))
+        .route("/api/messages", get(list))
+        .route("/api/messages/{id}", get(detail).post(update))
+        .route("/api/messages/{id}/attachments/{part}", get(attachment))
+        .route_layer(middleware::from_fn_with_state(app.clone(), require_session));
+    let inbound = Router::new()
+        .route("/api/deliveries", post(deliver))
+        .layer(DefaultBodyLimit::max(MAX_EMAIL_BYTES))
+        .route_layer(middleware::from_fn_with_state(app.clone(), require_worker));
+    Router::new()
+        .route("/", get(index))
+        .route("/app.js", get(script))
+        .route("/style.css", get(styles))
+        .route("/api/session", get(session))
+        .route("/api/login", post(login))
+        .merge(mailbox)
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .merge(inbound)
+        .with_state(app)
+        .layer(middleware::from_fn(response_headers))
+}
+
+async fn response_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(PAGE_POLICY),
+    );
+    response
+}
+
+async fn index() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        include_str!("../web/index.html"),
+    )
+}
+
+async fn script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../web/app.js"),
+    )
+}
+
+async fn styles() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        include_str!("../web/style.css"),
+    )
+}
+
+async fn require_session(
+    State(app): State<App>,
+    request: Request,
+    next: Next,
+) -> ApiResult<Response> {
+    if !app.auth.signed_in(request.headers()) {
+        return Err(ApiError::client(
+            StatusCode::UNAUTHORIZED,
+            "Sign in to open your inbox.",
+        ));
+    }
+    Ok(next.run(request).await)
+}
+
+async fn require_worker(
+    State(app): State<App>,
+    request: Request,
+    next: Next,
+) -> ApiResult<Response> {
+    if !app.auth.accepts_delivery(request.headers()) {
+        return Err(ApiError::client(
+            StatusCode::UNAUTHORIZED,
+            "Invalid delivery credential.",
+        ));
+    }
+    Ok(next.run(request).await)
+}
+
+async fn session(State(app): State<App>, headers: HeaderMap) -> Json<Value> {
+    Json(json!({ "authenticated": app.auth.signed_in(&headers) }))
+}
+
+#[derive(Deserialize)]
+struct Login {
+    password: String,
+}
+
+async fn login(State(app): State<App>, Input(input): Input<Login>) -> ApiResult<impl IntoResponse> {
+    let cookie = app
+        .auth
+        .login(&input.password)?
+        .ok_or_else(|| ApiError::client(StatusCode::UNAUTHORIZED, "Incorrect password."))?;
+    info!("browser session opened");
+    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]))
+}
+
+async fn logout(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Input(_): Input<serde_json::Map<String, Value>>,
+) -> impl IntoResponse {
+    info!("browser session closed");
+    (
+        StatusCode::NO_CONTENT,
+        [(header::SET_COOKIE, app.auth.logout(&headers))],
+    )
+}
+
+async fn deliver(State(app): State<App>, headers: HeaderMap, body: Bytes) -> ApiResult<StatusCode> {
+    if headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_none_or(|v| !v.trim().eq_ignore_ascii_case("message/rfc822"))
+    {
+        return Err(ApiError::client(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Expected message/rfc822.",
+        ));
+    }
+    let sender = envelope_value(&headers, "x-envelope-from")?;
+    let recipient = envelope_value(&headers, "x-envelope-to")?;
+    if recipient.is_empty() {
+        return Err(ApiError::client(
+            StatusCode::BAD_REQUEST,
+            "Missing envelope recipient.",
+        ));
+    }
+    let size = body.len();
+    if app.log_requests {
+        debug!(%sender, %recipient, size, "received delivery request");
+    }
+    let id = app
+        .database(move |store| store.ingest(&sender, &recipient, &body))
+        .await?;
+    app.pending.notify_one();
+    info!(id, size, "saved incoming message");
+    Ok(StatusCode::CREATED)
+}
+
+/// The Worker encodes UTF-8 addresses as ASCII header values before transmission.
+fn envelope_value(headers: &HeaderMap, key: &'static str) -> ApiResult<String> {
+    let invalid = || ApiError::client(StatusCode::BAD_REQUEST, format!("Invalid {key} header."));
+    let field = headers
+        .get(key)
+        .and_then(|h| h.to_str().ok())
+        .ok_or_else(invalid)?;
+    let value = percent_decode_str(field)
+        .decode_utf8()
+        .map_err(|_| invalid())?;
+    if value.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    Ok(value.into_owned())
+}
+
+async fn folders(State(app): State<App>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.database(|store| store.folders()).await?))
+}
+
+#[derive(Deserialize)]
+struct NewFolder {
+    name: String,
+}
+
+async fn create_folder(
+    State(app): State<App>,
+    Input(input): Input<NewFolder>,
+) -> ApiResult<impl IntoResponse> {
+    if app.log_requests {
+        debug!(name = %input.name, "create folder");
+    }
+    let folder = app
+        .database(move |store| store.create_folder(&input.name))
+        .await?;
+    Ok((StatusCode::CREATED, Json(folder)))
+}
+
+async fn list(
+    State(app): State<App>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<impl IntoResponse> {
+    if app.log_requests {
+        debug!(folder = ?query.folder, recipient = ?query.recipient, unread = ?query.unread, search = ?query.q, before = ?query.before, "list messages");
+    }
+    Ok(Json(app.database(move |store| store.list(&query)).await?))
+}
+
+async fn detail(State(app): State<App>, Path(id): Path<i64>) -> ApiResult<impl IntoResponse> {
+    let message = app
+        .database(move |store| store.detail(id))
+        .await?
+        .ok_or_else(ApiError::missing)?;
+    Ok(Json(message))
+}
+
+async fn update(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Input(change): Input<MessageChange>,
+) -> ApiResult<StatusCode> {
+    if app.log_requests {
+        debug!(id, ?change, "update message");
+    }
+    if !app.database(move |store| store.update(id, &change)).await? {
+        return Err(ApiError::missing());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn attachment(
+    State(app): State<App>,
+    Path((id, part)): Path<(i64, i64)>,
+) -> ApiResult<impl IntoResponse> {
+    let attachment = app
+        .database(move |store| store.attachment(id, part))
+        .await?
+        .ok_or_else(ApiError::missing)?;
+    let suggested = attachment
+        .name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    let filename = suggested.trim_matches([' ', '.']);
+    let filename = if filename.is_empty() {
+        "attachment"
+    } else {
+        filename
+    };
+    let disposition = format!(
+        "attachment; filename*=UTF-8''{}",
+        utf8_percent_encode(filename, NON_ALPHANUMERIC)
+    );
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        attachment.data,
+    ))
+}
+
+/// Requiring a JSON content type on mutations also prevents cross-origin form submits.
+struct Input<T>(T);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Input<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> ApiResult<Self> {
+        Json::<T>::from_request(req, state)
+            .await
+            .map(|Json(value)| Self(value))
+            .map_err(|rejection| {
+                ApiError::client(rejection.status(), "Expected a valid JSON request.")
+            })
+    }
+}
+
+type ApiResult<T> = std::result::Result<T, ApiError>;
+
+enum ApiError {
+    Client(StatusCode, String),
+    Internal(anyhow::Error),
+}
+
+impl ApiError {
+    fn client(status: StatusCode, message: impl Into<String>) -> Self {
+        Self::Client(status, message.into())
+    }
+    fn missing() -> Self {
+        Self::client(StatusCode::NOT_FOUND, "Message or attachment not found.")
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(error: anyhow::Error) -> Self {
+        match error.downcast_ref::<StoreError>() {
+            Some(StoreError::InvalidInput(message)) => {
+                Self::client(StatusCode::BAD_REQUEST, message)
+            }
+            Some(StoreError::Conflict(message)) => Self::client(StatusCode::CONFLICT, message),
+            None => Self::Internal(error),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            Self::Client(status, message) => (status, message),
+            Self::Internal(cause) => {
+                error!(?cause, "request could not be completed");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "The server could not complete the request.".into(),
+                )
+            }
+        };
+        (status, Json(json!({ "error": message }))).into_response()
+    }
+}
