@@ -10,7 +10,7 @@ export default {
 
     const response = await fetch(endpoint, {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       headers: {
         Authorization: `Bearer ${env.ROOKERY_INGEST_TOKEN}`,
         "Content-Type": "message/rfc822",
