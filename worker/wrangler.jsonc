@@ -1,0 +1,15 @@
+{
+  "name": "rookery-email",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "secrets": {
+    "required": ["ROOKERY_INGEST_URL", "ROOKERY_INGEST_TOKEN"]
+  },
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  }
+}
