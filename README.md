@@ -4,6 +4,8 @@ Rookery is a single-user web inbox for your own domain. Cloudflare Email Routing
 
 All aliases share one inbox. Filter by the actual delivery address, including blind copies, or by unread status. Search the sender, subject and body, download attachments, star messages, create folders, and restore messages from Trash.
 
+Open the inbox over HTTPS to install it as a standalone app. On iPhone, use Safari's **Share → Add to Home Screen** and enable **Open as Web App** if prompted. In Chrome or Edge, use the install option in the browser menu. Opening the app offline shows a retry page. Reading mail and downloading attachments require a connection.
+
 ## Deploy with Docker Compose
 
 The [Compose configuration](compose.yaml) uses `ghcr.io/rhnu/rookery`. To deploy on a Linux x86-64 host, copy `compose.yaml` and [.env.example](.env.example) into the same directory.

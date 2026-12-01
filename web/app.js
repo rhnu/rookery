@@ -896,3 +896,9 @@ window.addEventListener("popstate", () => applyRoute({ focus: true }));
 byId("mailbox-folders").replaceChildren(...mailboxFolders.map(folderLink));
 setPane(byId("reader-placeholder"), "Select a message", null, "mail");
 void checkSession();
+
+if (window.isSecureContext && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch((error) => {
+    console.warn("Could not register the Rookery service worker.", error);
+  });
+}

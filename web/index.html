@@ -4,15 +4,20 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#ffffff">
+    <meta name="apple-mobile-web-app-title" content="Rookery">
     <title>Rookery</title>
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+    <link rel="icon" href="/icons/rookery.svg" type="image/svg+xml" sizes="any">
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon-152.png" sizes="152x152">
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon-167.png" sizes="167x167">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
+    <link rel="manifest" href="/manifest.webmanifest">
     <link rel="stylesheet" href="/style.css">
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <symbol id="i-rook" viewBox="0 0 24 24">
-        <path fill="currentColor" stroke="none" d="M5 4h3v3h2.5V4h3v3H16V4h3v7l-3 2.5V18l2 2v1H6v-1l2-2v-4.5L5 11z"/>
-      </symbol>
       <symbol id="i-inbox" viewBox="0 0 24 24">
         <path d="M4 13l3-8h10l3 8v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 13h5l1.5 2h3l1.5-2h5"/>
       </symbol>
@@ -49,7 +54,7 @@
     <main id="entry" class="entry">
       <section class="entry-panel">
         <div class="brand">
-          <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-rook"/></svg></span>
+          <img class="brand-mark" src="/icons/rookery.svg" width="28" height="28" alt="">
           <span>Rookery</span>
         </div>
         <div id="session-state" class="session-state" role="status">
@@ -74,7 +79,7 @@
             <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
           </button>
           <div class="brand">
-            <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-rook"/></svg></span>
+            <img class="brand-mark" src="/icons/rookery.svg" width="28" height="28" alt="">
             <span>Rookery</span>
           </div>
         </div>

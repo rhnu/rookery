@@ -22,7 +22,7 @@ use crate::{
 };
 
 const MAX_EMAIL_BYTES: usize = 25 * 1024 * 1024;
-const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self' about:; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'";
+const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self' about:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'";
 
 #[derive(Clone)]
 pub struct App {
@@ -58,15 +58,13 @@ pub fn router(app: App) -> Router {
         .layer(DefaultBodyLimit::max(MAX_EMAIL_BYTES))
         .route_layer(middleware::from_fn_with_state(app.clone(), require_worker));
     Router::new()
-        .route("/", get(index))
-        .route("/app.js", get(script))
-        .route("/style.css", get(styles))
         .route("/api/session", get(session))
         .route("/api/login", post(login))
         .merge(mailbox)
         .layer(DefaultBodyLimit::max(16 * 1024))
         .merge(inbound)
         .with_state(app)
+        .merge(crate::web::routes())
         .layer(middleware::from_fn(response_headers))
 }
 
@@ -87,27 +85,6 @@ async fn response_headers(request: Request, next: Next) -> Response {
         HeaderValue::from_static(PAGE_POLICY),
     );
     response
-}
-
-async fn index() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        include_str!("../web/index.html"),
-    )
-}
-
-async fn script() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../web/app.js"),
-    )
-}
-
-async fn styles() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        include_str!("../web/style.css"),
-    )
 }
 
 async fn require_session(

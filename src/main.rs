@@ -3,6 +3,7 @@ mod auth;
 mod config;
 mod mime;
 mod store;
+mod web;
 
 use std::sync::Arc;
 
