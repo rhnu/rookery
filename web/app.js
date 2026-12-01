@@ -165,6 +165,19 @@ function showLogin(message = "") {
   if (folderDialog.open) folderDialog.close();
   setNavigation(false);
   notify("");
+  state.items = [];
+  state.folders = [];
+  state.selectedId = null;
+  state.detail = null;
+  state.deferredRead = null;
+  state.mutating.clear();
+  for (const id of ["messages", "custom-folders", "message-actions", "message-title",
+    "message-metadata", "message-body", "attachments", "folder-title"]) {
+    byId(id).replaceChildren();
+  }
+  search.value = "";
+  recipient.value = "";
+  folderForm.reset();
   app.hidden = true;
   entry.hidden = false;
   byId("session-state").hidden = true;
