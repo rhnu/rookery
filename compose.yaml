@@ -7,7 +7,7 @@ services:
     environment:
       ROOKERY_PASSWORD: ${ROOKERY_PASSWORD:?Set ROOKERY_PASSWORD}
       ROOKERY_INGEST_TOKEN: ${ROOKERY_INGEST_TOKEN:?Set ROOKERY_INGEST_TOKEN}
-      ROOKERY_COOKIE_SECURE: ${ROOKERY_COOKIE_SECURE:-true}
+      ROOKERY_ORIGIN: ${ROOKERY_ORIGIN:?Set ROOKERY_ORIGIN to the public inbox origin}
     volumes:
       - rookery-data:/data
 

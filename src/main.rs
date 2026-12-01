@@ -2,6 +2,7 @@ mod api;
 mod auth;
 mod config;
 mod mime;
+mod origin;
 mod store;
 mod web;
 
@@ -27,7 +28,8 @@ async fn main() -> Result<()> {
     let store = Store::open(&config.database).context("open mailbox")?;
     let notify = Arc::new(Notify::new());
     let app = App {
-        auth: Auth::new(&config.password, &config.token, config.secure_cookie),
+        auth: Auth::new(&config.password, &config.token, config.origin.is_https()),
+        origin: config.origin,
         store: store.clone(),
         pending: notify.clone(),
         log_requests: config.log_requests,

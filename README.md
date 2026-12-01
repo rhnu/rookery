@@ -12,7 +12,7 @@ Open the inbox over HTTPS to install it as a standalone app. On iPhone, use Safa
 
 The [Compose configuration](compose.yaml) uses `ghcr.io/rhnu/rookery`. To deploy on a Linux x86-64 host, copy `compose.yaml` and [.env.example](.env.example) into the same directory.
 
-1. Copy `.env.example` to `.env` and restrict its permissions to the operator. Set `ROOKERY_PASSWORD` to the owner's login password. Set `ROOKERY_INGEST_TOKEN` to a separate random secret, for example the output of `openssl rand -hex 32`. Use single quotes around Compose environment values containing a literal dollar sign.
+1. Copy `.env.example` to `.env` and restrict its permissions to the operator. Set `ROOKERY_ORIGIN` to the public address you open in a browser, such as `https://inbox.example.com`. Set `ROOKERY_PASSWORD` to the owner's login password and `ROOKERY_INGEST_TOKEN` to a separate random secret, for example the output of `openssl rand -hex 32`. Use single quotes around Compose environment values containing a literal dollar sign.
 2. Set `ROOKERY_IMAGE_TAG` to a published release tag, or use `latest` for the current main build. Private packages require a GHCR login with read access.
 3. Start the server.
 
@@ -22,6 +22,8 @@ docker compose up -d
 ```
 
 The server listens on host loopback port 8080. Point an HTTPS reverse proxy at `127.0.0.1:8080` and use a hostname such as `inbox.example.com`. Allow request bodies of at least 25 MiB on `/api/deliveries`. The browser and Worker both reach this hostname. In the browser, visit the root URL and sign in with the owner's password.
+
+Login, logout and mailbox changes require a browser `Origin` matching the configured scheme, hostname and port. The reverse proxy should pass this header through. The Worker authenticates independently with its bearer token and can deliver to a different hostname.
 
 Compose mounts a named volume at `/data`. Keep the volume when replacing the container. To update a pinned deployment, change the image tag before running the two commands above.
 
@@ -59,7 +61,7 @@ If the server is offline or cannot acknowledge durable receipt, the Worker raise
 | `ROOKERY_INGEST_TOKEN` | Required | Printable ASCII bearer secret shared with the Worker |
 | `ROOKERY_DB` | `data/rookery.sqlite3` | Database path. The container sets this to `/data/rookery.sqlite3`. |
 | `ROOKERY_BIND` | `127.0.0.1:8080` | Listener address. The container binds to all interfaces inside its network namespace. |
-| `ROOKERY_COOKIE_SECURE` | `true` | Use HTTPS-only session cookies. Set to `false` for local HTTP development. |
+| `ROOKERY_ORIGIN` | Required | Public HTTPS origin of the inbox. Use a loopback HTTP origin for local development. HTTPS enables secure session cookies. |
 | `RUST_LOG` | `info` | Log filter, for example `rookery=debug,info` |
 | `ROOKERY_LOG_REQUESTS` | `true` | Include request details such as search terms and delivery envelope addresses in debug logs. Credentials stay out of logs. |
 
@@ -101,10 +103,10 @@ The Rust binary embeds the generated `web/dist` directory. The Dockerfile runs b
 For local development over HTTP, set `ROOKERY_PASSWORD` and `ROOKERY_INGEST_TOKEN` and start the Rust server in a POSIX shell.
 
 ```sh
-ROOKERY_COOKIE_SECURE=false cargo run --locked
+ROOKERY_ORIGIN=http://localhost:5173 cargo run --locked
 ```
 
-In a second terminal, run `npm --prefix web run dev` and open `http://localhost:5173`. Vite proxies `/api` to the Rust server at `http://127.0.0.1:8080`. To try the embedded production frontend locally, open `http://127.0.0.1:8080` instead.
+In a second terminal, run `npm --prefix web run dev` and open `http://localhost:5173`. Vite proxies `/api` to the Rust server at `http://127.0.0.1:8080`. To use the embedded frontend, start the server with `ROOKERY_ORIGIN=http://127.0.0.1:8080` and open that address.
 
 The [image workflow](.github/workflows/image.yml) builds the container on pull requests. Pushes to `main` publish `latest` and pushes of `v*` tags publish the matching tag to GHCR. The workflow uses the repository's `GITHUB_TOKEN` with package write access. Set package visibility to public if deployments should pull without registry credentials. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
 

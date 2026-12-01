@@ -18,6 +18,7 @@ use tracing::{debug, error, info};
 
 use crate::{
     auth::Auth,
+    origin::SiteOrigin,
     store::{ListQuery, MessageChange, Store, StoreError},
 };
 
@@ -27,6 +28,7 @@ const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'sel
 #[derive(Clone)]
 pub struct App {
     pub auth: Auth,
+    pub origin: SiteOrigin,
     pub store: Store,
     pub pending: Arc<Notify>,
     pub log_requests: bool,
@@ -61,6 +63,10 @@ pub fn router(app: App) -> Router {
         .route("/api/session", get(session))
         .route("/api/login", post(login))
         .merge(mailbox)
+        .route_layer(middleware::from_fn_with_state(
+            app.origin.clone(),
+            require_browser_origin,
+        ))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .merge(inbound)
         .with_state(app)
@@ -78,9 +84,10 @@ async fn response_headers(request: Request, next: Next) -> Response {
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    // Some browsers suppress the Origin on same-origin POSTs under no-referrer.
     headers.insert(
         header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
+        HeaderValue::from_static("same-origin"),
     );
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
@@ -98,6 +105,20 @@ async fn require_session(
         return Err(ApiError::client(
             StatusCode::UNAUTHORIZED,
             "Sign in to open your inbox.",
+        ));
+    }
+    Ok(next.run(request).await)
+}
+
+async fn require_browser_origin(
+    State(origin): State<SiteOrigin>,
+    request: Request,
+    next: Next,
+) -> ApiResult<Response> {
+    if !request.method().is_safe() && !origin.matches(request.headers()) {
+        return Err(ApiError::client(
+            StatusCode::FORBIDDEN,
+            "Invalid browser request origin.",
         ));
     }
     Ok(next.run(request).await)
