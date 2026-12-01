@@ -1,0 +1,26 @@
+[package]
+name = "rookery"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+description = "A personal web inbox for Cloudflare Email Routing"
+repository = "https://github.com/rhnu/rookery"
+
+[dependencies]
+ammonia = "4"
+anyhow = "1"
+axum = "0.8"
+getrandom = "0.4"
+hex = "0.4"
+mail-parser = { version = "1", features = ["full_encoding"] }
+percent-encoding = "2"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
