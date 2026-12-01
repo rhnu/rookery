@@ -3,22 +3,22 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#ffffff">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#151515" media="(prefers-color-scheme: dark)">
     <title>Inbox offline · Rookery</title>
-    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/offline.css">
   </head>
   <body>
     <main class="entry">
       <section class="entry-panel" aria-labelledby="offline-title">
         <div class="brand">
-          <img class="brand-mark" src="/icons/rookery.svg" width="28" height="28" alt="">
+          <img src="/icons/rookery.svg" width="28" height="28" alt="">
           <span>Rookery</span>
         </div>
         <h1 id="offline-title">Inbox offline</h1>
-        <div class="session-state">
-          <p>Check your connection to open your inbox.</p>
-          <a class="button" href="/">Try again</a>
-        </div>
+        <p>Check your connection to open your inbox.</p>
+        <a class="button" href="/">Try again</a>
       </section>
     </main>
   </body>

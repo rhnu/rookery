@@ -1,6 +1,7 @@
-const offlineCache = "rookery-offline-v1";
+// Bump this version when one of the offline assets changes.
+const offlineCache = "rookery-offline-v2";
 const offlinePage = "/offline.html";
-const offlineAssets = [offlinePage, "/style.css", "/icons/rookery.svg"];
+const offlineAssets = [offlinePage, "/offline.css", "/icons/rookery.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -9,6 +10,7 @@ self.addEventListener("install", (event) => {
       new Request(path, { cache: "reload", credentials: "omit", redirect: "error" })
     );
     await cache.addAll(requests);
+    await self.skipWaiting();
   })());
 });
 

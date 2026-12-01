@@ -1,74 +1,60 @@
+use std::borrow::Cow;
+
 use axum::{
     Router,
-    http::header,
+    body::Bytes,
+    http::{HeaderValue, header},
     routing::{MethodRouter, get},
 };
+use rust_embed::{Embed, EmbeddedFile};
 
-/// Serve the inbox and its installable web assets from the application binary.
+#[derive(Embed)]
+#[folder = "web/dist/"]
+struct WebAssets;
+
+/// Serve the inbox and each built asset at its exact URL.
 pub fn routes() -> Router {
-    const HTML: &str = "text/html; charset=utf-8";
-    const JS: &str = "text/javascript; charset=utf-8";
-    const PNG: &str = "image/png";
-
-    Router::new()
-        .route("/", asset(HTML, include_bytes!("../web/index.html")))
-        .route("/app.js", asset(JS, include_bytes!("../web/app.js")))
-        .route(
-            "/style.css",
-            asset(
-                "text/css; charset=utf-8",
-                include_bytes!("../web/style.css"),
-            ),
-        )
-        .route("/sw.js", asset(JS, include_bytes!("../web/sw.js")))
-        .route(
-            "/offline.html",
-            asset(HTML, include_bytes!("../web/offline.html")),
-        )
-        .route(
-            "/manifest.webmanifest",
-            asset(
-                "application/manifest+json",
-                include_bytes!("../web/manifest.webmanifest"),
-            ),
-        )
-        .route(
-            "/favicon.ico",
-            asset(
-                "image/vnd.microsoft.icon",
-                include_bytes!("../web/icons/favicon.ico"),
-            ),
-        )
-        .route(
-            "/icons/rookery.svg",
-            asset("image/svg+xml", include_bytes!("../web/icons/rookery.svg")),
-        )
-        .route(
-            "/icons/rookery-192.png",
-            asset(PNG, include_bytes!("../web/icons/rookery-192.png")),
-        )
-        .route(
-            "/icons/rookery-512.png",
-            asset(PNG, include_bytes!("../web/icons/rookery-512.png")),
-        )
-        .route(
-            "/icons/rookery-maskable.png",
-            asset(PNG, include_bytes!("../web/icons/rookery-maskable.png")),
-        )
-        .route(
-            "/icons/apple-touch-icon-152.png",
-            asset(PNG, include_bytes!("../web/icons/apple-touch-icon-152.png")),
-        )
-        .route(
-            "/icons/apple-touch-icon-167.png",
-            asset(PNG, include_bytes!("../web/icons/apple-touch-icon-167.png")),
-        )
-        .route(
-            "/apple-touch-icon.png",
-            asset(PNG, include_bytes!("../web/icons/apple-touch-icon.png")),
-        )
+    WebAssets::iter().fold(Router::new(), |router, path| {
+        let file = WebAssets::get(&path).expect("listed asset is embedded");
+        let route = if path == "index.html" {
+            "/".into()
+        } else {
+            format!("/{path}")
+        };
+        router.route(&route, asset(file, path.starts_with("assets/")))
+    })
 }
 
-fn asset(content_type: &'static str, bytes: &'static [u8]) -> MethodRouter {
-    get(move || async move { ([(header::CONTENT_TYPE, content_type)], bytes) })
+fn asset(file: EmbeddedFile, fingerprinted: bool) -> MethodRouter {
+    let content_type = match file.metadata.mimetype() {
+        "text/html" => "text/html; charset=utf-8",
+        "text/css" => "text/css; charset=utf-8",
+        "text/javascript" => "text/javascript; charset=utf-8",
+        "image/x-icon" => "image/vnd.microsoft.icon",
+        content_type => content_type,
+    };
+    let content_type =
+        HeaderValue::from_str(content_type).expect("embedded MIME type is a valid header value");
+    let bytes = match file.data {
+        Cow::Borrowed(bytes) => Bytes::from_static(bytes),
+        Cow::Owned(bytes) => Bytes::from(bytes),
+    };
+    // Vite fingerprints its JS, CSS and fonts. Entrypoints must pick up new builds.
+    let cache_policy = if fingerprinted {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-store"
+    };
+    get(move || async move {
+        (
+            [
+                (header::CONTENT_TYPE, content_type),
+                (
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static(cache_policy),
+                ),
+            ],
+            bytes,
+        )
+    })
 }

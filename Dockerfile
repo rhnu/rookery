@@ -1,9 +1,17 @@
+FROM node:24-bookworm-slim AS frontend
+
+WORKDIR /app/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --include=dev
+COPY web/ ./
+RUN npm run build
+
 FROM rust:1.100-trixie AS build
 
 WORKDIR /app
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY src/ src/
-COPY web/ web/
+COPY --from=frontend /app/web/dist/ web/dist/
 RUN cargo build --locked --release --bin rookery
 
 FROM debian:trixie-slim

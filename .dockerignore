@@ -1,7 +1,10 @@
 **
 !Cargo.toml
 !Cargo.lock
+!build.rs
 !src/
 !src/**
 !web/
 !web/**
+web/node_modules/
+web/dist/

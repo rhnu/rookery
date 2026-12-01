@@ -1,0 +1,153 @@
+@import "@fontsource-variable/geist/wght.css";
+@import "tailwindcss";
+
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    @slot;
+  }
+}
+
+:root {
+  color-scheme: light dark;
+  --background: #fff;
+  --foreground: #191919;
+  --muted: #f5f5f5;
+  --muted-foreground: #626262;
+  --border: #e4e4e4;
+  --input: #d4d4d4;
+  --accent: #eee;
+  --accent-foreground: #171717;
+  --primary: #191919;
+  --primary-foreground: #fff;
+  --ring: #437acd;
+  --destructive: #b5242a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #151515;
+    --foreground: #ededed;
+    --muted: #202020;
+    --muted-foreground: #aaa;
+    --border: #333;
+    --input: #484848;
+    --accent: #2c2c2c;
+    --accent-foreground: #fafafa;
+    --primary: #eee;
+    --primary-foreground: #141414;
+    --ring: #80adf0;
+    --destructive: #ff8c8c;
+  }
+}
+@theme inline {
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--muted);
+  --color-secondary-foreground: var(--foreground);
+  --color-popover: var(--background);
+  --color-popover-foreground: var(--foreground);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+}
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    color: var(--foreground);
+    background: var(--background);
+  }
+  button:not(:disabled),
+  [role="menuitem"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  #root {
+    isolation: isolate;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::after,
+    *::before {
+      scroll-behavior: auto !important;
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+.entry-screen {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.entry-content {
+  width: min(100%, 300px);
+}
+.entry-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  margin-bottom: 36px;
+}
+.entry-content h1 {
+  margin-bottom: 20px;
+  font-size: 27px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.05em;
+}
+.entry-content form {
+  display: grid;
+  gap: 9px;
+}
+.entry-content label {
+  font-size: 13px;
+  font-weight: 550;
+}
+.entry-content input {
+  height: 40px;
+}
+.entry-content button {
+  min-height: 38px;
+  margin-top: 7px;
+}
+.entry-content p {
+  font-size: 14px;
+}
+.entry-error {
+  color: var(--destructive);
+}
+.session-notice {
+  position: fixed;
+  z-index: 60;
+  inset-inline: 1rem;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  margin-inline: auto;
+  width: fit-content;
+  max-width: 90vw;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  box-shadow: 0 3px 16px #0002;
+}

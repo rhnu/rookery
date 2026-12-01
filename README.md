@@ -4,6 +4,8 @@ Rookery is a single-user web inbox for your own domain. Cloudflare Email Routing
 
 All aliases share one inbox. Filter by the actual delivery address, including blind copies, or by unread status. Search the sender, subject and body, download attachments, star messages, create folders, and restore messages from Trash.
 
+Press `/` to focus search, `J` or `K` to move through the message list, and `Enter` to open the focused message. Open the command palette with `Ctrl+K` on Windows or Linux and `Cmd+K` on macOS.
+
 Open the inbox over HTTPS to install it as a standalone app. On iPhone, use Safari's **Share → Add to Home Screen** and enable **Open as Web App** if prompted. In Chrome or Edge, use the install option in the browser menu. Opening the app offline shows a retry page. Reading mail and downloading attachments require a connection.
 
 ## Deploy with Docker Compose
@@ -86,11 +88,23 @@ Point the HTTPS reverse proxy to the restored instance when ready.
 
 ## Build and release
 
-Use Rust 1.98 or newer and a native C compiler for bundled SQLite. The server embeds the assets in [web](web/) at compile time. For local development over HTTP, set the two required credentials and run the following from a POSIX shell.
+Use Node.js 24 or newer, Rust 1.98 or newer, and a native C compiler for bundled SQLite. From the repository root, build the React frontend before compiling the server.
+
+```sh
+npm --prefix web ci --include=dev
+npm --prefix web run build
+cargo build --locked --release
+```
+
+The Rust binary embeds the generated `web/dist` directory. The Dockerfile runs both builds and packages the single server binary.
+
+For local development over HTTP, set `ROOKERY_PASSWORD` and `ROOKERY_INGEST_TOKEN` and start the Rust server in a POSIX shell.
 
 ```sh
 ROOKERY_COOKIE_SECURE=false cargo run --locked
 ```
+
+In a second terminal, run `npm --prefix web run dev` and open `http://localhost:5173`. Vite proxies `/api` to the Rust server at `http://127.0.0.1:8080`. To try the embedded production frontend locally, open `http://127.0.0.1:8080` instead.
 
 The [image workflow](.github/workflows/image.yml) builds the container on pull requests. Pushes to `main` publish `latest` and pushes of `v*` tags publish the matching tag to GHCR. The workflow uses the repository's `GITHUB_TOKEN` with package write access. Set package visibility to public if deployments should pull without registry credentials. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
 
