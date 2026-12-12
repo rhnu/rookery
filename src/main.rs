@@ -1,6 +1,7 @@
 mod api;
 mod auth;
 mod config;
+mod database;
 mod mime;
 mod notification;
 mod origin;
@@ -21,6 +22,7 @@ use crate::{
     api::App,
     auth::Auth,
     config::Config,
+    database::Database,
     notification::Notifications,
     store::{NotificationMode, Store},
 };
@@ -35,11 +37,12 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     let config = Config::from_env()?;
+    let database = Database::prepare(&config.database).context("prepare mailbox database")?;
     let mode = config
         .notifications
         .as_ref()
         .map_or(NotificationMode::Disabled, Notifications::mode);
-    let store = Store::open(&config.database, mode).context("open mailbox")?;
+    let store = Store::new(database, mode);
     let notify = Arc::new(Notify::new());
     let app = App {
         auth: Auth::new(&config.password, &config.token, config.origin.is_https()),

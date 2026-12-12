@@ -1,16 +1,9 @@
 mod notifications;
 mod processing;
-mod schema;
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::Duration,
-};
-
-use crate::mime::ExternalResource;
+use crate::{database::Database, mime::ExternalResource};
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, ToSql, params};
+use rusqlite::{OptionalExtension, Row, ToSql, params};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -25,10 +18,10 @@ const SUMMARY_COLUMNS: &str = "id, coalesce(header_sender, envelope_sender) AS s
          WHEN folder_id IS NULL THEN 'inbox'
          ELSE CAST(folder_id AS TEXT) END AS folder, status";
 
-/// Opens short-lived connections to the same SQLite mailbox file.
+/// Mailbox operations on a database prepared at startup.
 #[derive(Clone)]
 pub struct Store {
-    path: PathBuf,
+    database: Database,
     notification_mode: NotificationMode,
 }
 
@@ -129,26 +122,11 @@ impl MailboxView {
 }
 
 impl Store {
-    pub fn open(path: &Path, notification_mode: NotificationMode) -> Result<Self> {
-        let path = std::path::absolute(path).context("resolve mailbox database path")?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("create mailbox directory {}", parent.display()))?;
-        }
-
-        let mut connection = open_connection(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-        )?;
-        schema::initialize(&mut connection).context("initialize mailbox database")?;
-        Ok(Self {
-            path,
+    pub fn new(database: Database, notification_mode: NotificationMode) -> Self {
+        Self {
+            database,
             notification_mode,
-        })
-    }
-
-    fn connect(&self) -> Result<Connection> {
-        open_connection(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        }
     }
 
     pub fn list(&self, query: &ListQuery) -> Result<Vec<MessageSummary>> {
@@ -194,7 +172,7 @@ impl Store {
         sql.push_str(" ORDER BY id DESC LIMIT ?");
         arguments.push(&PAGE_SIZE);
 
-        let connection = self.connect()?;
+        let connection = self.database.connect()?;
         let mut statement = connection
             .prepare(&sql)
             .context("prepare mailbox listing")?;
@@ -206,8 +184,7 @@ impl Store {
     }
 
     pub fn detail(&self, id: i64) -> Result<Option<MessageDetail>> {
-        let mut connection = self.connect()?;
-        processing::restore_legacy_html(&connection, id)?;
+        let mut connection = self.database.connect()?;
         // The summary and attachment names must reflect the same committed parse result.
         let transaction = connection
             .transaction()
@@ -228,7 +205,7 @@ impl Store {
                             external_resources: Vec::new(),
                             attachments: Vec::new(),
                         },
-                        row.get::<_, Option<String>>("external_resources")?,
+                        row.get::<_, String>("external_resources")?,
                     ))
                 },
             )
@@ -238,10 +215,8 @@ impl Store {
             Some(detail) => detail,
             None => return Ok(None),
         };
-        if let Some(resources) = resources {
-            detail.external_resources = serde_json::from_str(&resources)
-                .with_context(|| format!("decode external resource list for message {id}"))?;
-        }
+        detail.external_resources = serde_json::from_str(&resources)
+            .with_context(|| format!("decode external resource list for message {id}"))?;
 
         let mut statement = transaction.prepare(
             "SELECT part, name, length(data) FROM attachments WHERE message_id = ? ORDER BY part",
@@ -262,8 +237,7 @@ impl Store {
 
     /// Consult the current mailbox preference in the same read as the document.
     pub fn html_body(&self, id: i64) -> Result<Option<(String, bool)>> {
-        let connection = self.connect()?;
-        processing::restore_legacy_html(&connection, id)?;
+        let connection = self.database.connect()?;
         connection.query_row(
             "SELECT m.html, s.auto_load_remote_content FROM messages m CROSS JOIN mailbox_settings s
              WHERE m.id = ? AND m.status = 'ready' AND m.html IS NOT NULL",
@@ -272,7 +246,8 @@ impl Store {
     }
 
     pub fn settings(&self) -> Result<MailSettings> {
-        self.connect()?
+        self.database
+            .connect()?
             .query_row(
                 "SELECT auto_load_remote_content FROM mailbox_settings WHERE id = 1",
                 [],
@@ -286,7 +261,8 @@ impl Store {
     }
 
     pub fn save_settings(&self, settings: MailSettings) -> Result<MailSettings> {
-        self.connect()?
+        self.database
+            .connect()?
             .query_row(
                 "UPDATE mailbox_settings SET auto_load_remote_content = ? WHERE id = 1
              RETURNING auto_load_remote_content",
@@ -301,7 +277,8 @@ impl Store {
     }
 
     pub fn attachment(&self, id: i64, part: i64) -> Result<Option<AttachmentData>> {
-        self.connect()?
+        self.database
+            .connect()?
             .query_row(
                 "SELECT name, data FROM attachments WHERE message_id = ? AND part = ?",
                 params![id, part],
@@ -317,7 +294,7 @@ impl Store {
     }
 
     pub fn folders(&self) -> Result<Vec<Folder>> {
-        let connection = self.connect()?;
+        let connection = self.database.connect()?;
         let mut statement = connection
             .prepare("SELECT id, name FROM folders ORDER BY name_key")
             .context("prepare folder listing")?;
@@ -339,7 +316,7 @@ impl Store {
             return Err(StoreError::InvalidInput("Enter a valid folder name".into()).into());
         }
 
-        let connection = self.connect()?;
+        let connection = self.database.connect()?;
         let created = connection
             .execute(
                 "INSERT INTO folders (name, name_key) VALUES (?, ?)
@@ -359,7 +336,7 @@ impl Store {
     }
 
     pub fn update(&self, id: i64, change: &MessageChange) -> Result<bool> {
-        let connection = self.connect()?;
+        let connection = self.database.connect()?;
         let affected = match change {
             MessageChange::Read { value } => connection.execute(
                 "UPDATE messages SET is_read = ? WHERE id = ?",
@@ -404,22 +381,6 @@ impl Store {
         .with_context(|| format!("update message {id}"))?;
         Ok(affected != 0)
     }
-}
-
-fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection> {
-    let connection = Connection::open_with_flags(path, flags)
-        .with_context(|| format!("open mailbox database {}", path.display()))?;
-    connection
-        .busy_timeout(Duration::from_secs(5))
-        .context("set SQLite busy timeout")?;
-    connection
-        .pragma_update(None, "foreign_keys", true)
-        .context("enable SQLite foreign keys")?;
-    // An acknowledged delivery must survive loss of the process or host.
-    connection
-        .pragma_update(None, "synchronous", "FULL")
-        .context("set SQLite durability")?;
-    Ok(connection)
 }
 
 fn read_summary(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {

@@ -36,7 +36,11 @@ The server listens on host loopback port 8080. Point an HTTPS reverse proxy at `
 
 Login, logout and mailbox changes require a browser `Origin` matching the configured scheme, hostname and port. The reverse proxy should pass this header through. The Worker authenticates independently with its bearer token and can deliver to a different hostname.
 
-Compose mounts a named volume at `/data`. Keep the volume when replacing the container. Before upgrading an existing deployment, update its `compose.yaml`, set `ROOKERY_ORIGIN` in `.env`, and take a [database backup](#back-up-and-restore). The server migrates the database on startup. Older HTML messages regain their formatting from the original MIME when first opened. To update a pinned deployment, change the image tag before running the two commands above.
+Compose mounts a named volume at `/data`. Keep the volume when replacing the container. Before upgrading an existing deployment, update its `compose.yaml`, set `ROOKERY_ORIGIN` in `.env`, and take a [database backup](#back-up-and-restore). To update a pinned deployment, change the image tag before running the two commands above.
+
+At startup, Rookery [prepares the database](src/database.rs) before accepting mail or serving the inbox. New mailboxes use the [current schema](src/database/schema.sql) directly. Existing mailboxes [upgrade one version at a time](src/database/migrations.rs). If a database operation fails, startup stops. The next start resumes from the last committed version.
+
+The upgrade to v3 rebuilds older HTML messages from their original MIME. Allow extra time for the first start if the mailbox contains many HTML messages. If the source is missing, cannot be parsed or has no HTML body, Rookery keeps the existing simplified HTML, logs a warning with the message ID and continues the upgrade.
 
 The reverse proxy should preserve the browser's `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers and the server's per-response `Content-Security-Policy`. The reader only permits remote content for same-origin iframe requests.
 

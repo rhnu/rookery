@@ -32,7 +32,7 @@ impl Store {
     /// Claims a parsed delivery, or reclaims it when a prior worker's lease has expired.
     pub(crate) fn claim_notification(&self) -> Result<Option<NotificationJob>> {
         let include_preview = matches!(self.notification_mode, NotificationMode::WithPreview);
-        let connection = self.connect()?;
+        let connection = self.database.connect()?;
         loop {
             let candidate = connection
                 .query_row(
@@ -104,6 +104,7 @@ impl Store {
     /// Schedules the next wake-up for parsed mail, including outstanding leases.
     pub(crate) fn next_notification_delay(&self) -> Result<Option<Duration>> {
         let seconds = self
+            .database
             .connect()?
             .query_row(
                 "SELECT max(0, q.available_at - unixepoch())
@@ -125,7 +126,7 @@ impl Store {
         outcome: NotificationOutcome,
     ) -> Result<bool> {
         let id = job.message.id;
-        let connection = self.connect()?;
+        let connection = self.database.connect()?;
         let affected = match outcome {
             NotificationOutcome::RetryAfter(delay) if job.attempt < MAX_NOTIFICATION_ATTEMPTS => {
                 let seconds = delay
