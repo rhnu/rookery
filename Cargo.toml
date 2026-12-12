@@ -2,7 +2,6 @@
 name = "rookery"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.98"
 publish = false
 description = "A personal web inbox for Cloudflare Email Routing"
 repository = "https://github.com/rhnu/rookery"
@@ -21,7 +20,7 @@ mail-parser = { version = "1", features = ["full_encoding"] }
 parse-srcset = "0.1"
 percent-encoding = "2"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 rust-embed = { version = "8.14", features = ["debug-embed", "deterministic-timestamps", "mime-guess"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -134,7 +134,7 @@ Point the HTTPS reverse proxy to the restored instance when ready. Reapply its n
 
 ## Build and release
 
-Use Node.js 24 or newer, Rust 1.98 or newer, and a native C compiler for bundled SQLite. Linux builds also require pkg-config and the OpenSSL development headers for outbound HTTPS. From the repository root, build the React frontend before compiling the server.
+Use Node.js 24 or newer, the latest stable Rust toolchain, and a native C compiler for bundled SQLite. Linux builds also require pkg-config and the OpenSSL development headers for outbound HTTPS. From the repository root, build the React frontend before compiling the server.
 
 ```sh
 npm --prefix web ci --include=dev
