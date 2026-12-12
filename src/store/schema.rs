@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, TransactionBehavior};
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const INITIAL_SCHEMA: &str = "
     CREATE TABLE folders (
@@ -63,6 +63,16 @@ const NOTIFICATION_SCHEMA: &str = "
     CREATE INDEX notifications_by_availability ON notification_queue (available_at, message_id);
 ";
 
+const READER_SCHEMA: &str = "
+    ALTER TABLE messages ADD COLUMN external_resources TEXT;
+
+    CREATE TABLE mailbox_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        auto_load_remote_content INTEGER NOT NULL CHECK (auto_load_remote_content IN (0, 1))
+    ) STRICT;
+    INSERT INTO mailbox_settings (id, auto_load_remote_content) VALUES (1, 0);
+";
+
 pub(super) fn initialize(connection: &mut Connection) -> Result<()> {
     let journal_mode = connection
         .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))
@@ -91,6 +101,13 @@ pub(super) fn initialize(connection: &mut Connection) -> Result<()> {
         transaction
             .execute_batch(NOTIFICATION_SCHEMA)
             .context("create notification queue")?;
+    }
+    if version < 3 {
+        transaction
+            .execute_batch(READER_SCHEMA)
+            .context("add mailbox reading preferences and external resource lists")?;
+    }
+    if version != SCHEMA_VERSION {
         transaction
             .pragma_update(None, "user_version", SCHEMA_VERSION)
             .context("set mailbox schema version")?;

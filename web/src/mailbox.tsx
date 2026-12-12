@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings,
   Star,
   Trash2,
   X,
@@ -34,6 +35,7 @@ import {
   usePendingMessageIds,
 } from "./mail-data";
 import { activateMailLink, MailFiltersForm, MessageList } from "./mail-list";
+import { MailSettingsDialog, useMailSettings } from "./mail-settings";
 import { mailHref } from "./navigation";
 import MailReader, { messageActions, moveDestinations } from "./reader";
 import "./mailbox.css";
@@ -97,6 +99,7 @@ export default function Mailbox({
   const { mutateAsync: mutateMessage } = useChangeMessage();
   const createFolder = useCreateFolder();
   const pendingChanges = usePendingMessageIds();
+  const settings = useMailSettings(messageId);
   const location = { folder, messageId, filters };
   const locationRef = useRef(location);
   const detail = message.data;
@@ -115,6 +118,7 @@ export default function Mailbox({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [folderName, setFolderName] = useState("");
   const [folderError, setFolderError] = useState<string>();
   const [notice, setNotice] = useState<{ id: number; change: MessageChange; message: string }>();
@@ -123,9 +127,11 @@ export default function Mailbox({
   const list = useRef<HTMLUListElement>(null);
   const drawerTrigger = useRef<HTMLButtonElement>(null);
   const folderTrigger = useRef<HTMLButtonElement>(null);
+  const settingsTrigger = useRef<HTMLButtonElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const folderCreated = useRef(false);
   const focusAfterDrawer = useRef(false);
+  const settingsFromDrawer = useRef(false);
   const searchAfterClose = useRef(false);
   const rowAfterClose = useRef<number>(undefined);
   const readAttempt = useRef(false);
@@ -295,6 +301,13 @@ export default function Mailbox({
     setFolderDialogOpen(true);
   }
 
+  function openSettings() {
+    settingsFromDrawer.current = drawerOpen;
+    setDrawerOpen(false);
+    setSettingsOpen(true);
+    if (!settings.save.isPending && !settings.query.isFetching) void settings.query.refetch();
+  }
+
   const commands: MailCommand[] = [
     {
       id: "search",
@@ -359,7 +372,15 @@ export default function Mailbox({
 
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      const target = event.target;
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        settingsOpen ||
+        (target instanceof Element && target.closest("[data-mail-reader-dialog]"))
+      )
+        return;
       const key = event.key.toLowerCase();
       if (
         (event.metaKey || event.ctrlKey) &&
@@ -382,7 +403,6 @@ export default function Mailbox({
         event.altKey
       )
         return;
-      const target = event.target;
       if (
         target instanceof HTMLElement &&
         target.closest("input, textarea, select, [contenteditable], [role='dialog'], [role='menu']")
@@ -445,6 +465,15 @@ export default function Mailbox({
           </div>
         </nav>
         <div className="mail-nav-footer">
+          <Button
+            ref={inDrawer ? undefined : settingsTrigger}
+            variant="ghost"
+            size="sm"
+            aria-haspopup="dialog"
+            onClick={openSettings}
+          >
+            <Settings /> Settings
+          </Button>
           <Button variant="ghost" size="sm" disabled={signingOut} onClick={onLogout}>
             <LogOut /> {signingOut ? "Signing out…" : "Sign out"}
           </Button>
@@ -460,7 +489,10 @@ export default function Mailbox({
           <Dialog.Root
             open={drawerOpen}
             onOpenChange={(open) => {
-              if (open) focusAfterDrawer.current = false;
+              if (open) {
+                focusAfterDrawer.current = false;
+                settingsFromDrawer.current = false;
+              }
               setDrawerOpen(open);
             }}
           >
@@ -476,7 +508,10 @@ export default function Mailbox({
               <Dialog.Backdrop className="mail-overlay" />
               <Dialog.Popup
                 className="mail-drawer"
-                finalFocus={() => (focusAfterDrawer.current ? listHeading.current : true)}
+                finalFocus={() => {
+                  if (settingsFromDrawer.current) return false;
+                  return focusAfterDrawer.current ? listHeading.current : true;
+                }}
               >
                 <div className="mail-drawer-header">
                   <Dialog.Title>Rookery</Dialog.Title>
@@ -565,6 +600,7 @@ export default function Mailbox({
           message={detail}
           error={message.isError ? requestError(message.error) : null}
           fetching={message.isFetching}
+          autoLoadRemote={settings.autoLoadRemote}
           folders={folders.data ?? []}
           pending={messageId !== undefined && pendingChanges.has(messageId)}
           onClose={closeReader}
@@ -574,6 +610,16 @@ export default function Mailbox({
         />
       </main>
       <CommandDialog open={commandsOpen} onOpenChange={setCommandsOpen} commands={commands} />
+      <MailSettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        settings={settings}
+        finalFocus={() =>
+          settingsTrigger.current?.getClientRects().length
+            ? settingsTrigger.current
+            : drawerTrigger.current
+        }
+      />
       <Dialog.Root
         open={folderDialogOpen}
         onOpenChange={(open, details) => {
@@ -595,7 +641,7 @@ export default function Mailbox({
                   : folderTrigger.current;
               }}
             >
-              <Dialog.Title>New folder</Dialog.Title>
+              <Dialog.Title className="mail-dialog-title">New folder</Dialog.Title>
               <form
                 onSubmit={async (event) => {
                   event.preventDefault();

@@ -1,8 +1,45 @@
 use anyhow::{Context, Result};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{NotificationMode, Store};
 use crate::mime;
+
+/// A NULL resource list on an HTML message identifies the old, stripped fragment.
+/// Rebuild only the requested message, outside the read transaction and write lock.
+pub(super) fn restore_legacy_html(connection: &Connection, id: i64) -> Result<()> {
+    let raw: Option<Vec<u8>> = connection
+        .query_row(
+            "SELECT src.raw FROM messages m JOIN message_sources src ON src.message_id = m.id
+         WHERE m.id = ? AND m.html IS NOT NULL AND m.external_resources IS NULL",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
+        .with_context(|| format!("read original HTML source for message {id}"))?;
+    let Some(raw) = raw else { return Ok(()) };
+    let body =
+        mime::restore_html(&raw).with_context(|| format!("rebuild HTML for message {id}"))?;
+    let (html, resources) = html_columns(body.as_ref())?;
+    let affected = connection
+        .execute(
+            "UPDATE messages SET html = ?, external_resources = ?
+         WHERE id = ? AND external_resources IS NULL",
+            params![html, resources, id],
+        )
+        .with_context(|| format!("save restored HTML for message {id}"))?;
+    if affected != 0 {
+        tracing::debug!(message_id = id, "restored stored HTML message");
+    }
+    Ok(())
+}
+
+fn html_columns(body: Option<&mime::HtmlBody>) -> Result<(Option<&str>, Option<String>)> {
+    let Some(body) = body else {
+        return Ok((None, None));
+    };
+    let resources = serde_json::to_string(&body.resources).context("encode external resources")?;
+    Ok((Some(&body.document), Some(resources)))
+}
 
 impl Store {
     /// Records the SMTP envelope and MIME bytes before the delivery is acknowledged.
@@ -73,19 +110,21 @@ impl Store {
         let search_sender = message.sender.as_deref().unwrap_or_default().to_lowercase();
         let search_subject = message.subject.to_lowercase();
         let search_body = message.search_body();
+        let (html, resources) = html_columns(message.html.as_ref())?;
         let transaction = connection
             .transaction()
             .context("begin parsed message update")?;
         let affected = transaction
             .execute(
-                "UPDATE messages SET header_sender = ?, subject = ?, text = ?, html = ?,
+                "UPDATE messages SET header_sender = ?, subject = ?, text = ?, html = ?, external_resources = ?,
                 search_header_sender = ?, search_subject = ?, search_body = ?, status = 'ready'
              WHERE id = ? AND status = 'pending'",
                 params![
                     message.sender,
                     message.subject,
                     message.text,
-                    message.html,
+                    html,
+                    resources,
                     search_sender,
                     search_subject,
                     search_body,

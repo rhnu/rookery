@@ -8,6 +8,17 @@ Press `/` to focus search, `J` or `K` to move through the message list, and `Ent
 
 Open the inbox over HTTPS to install it as a standalone app. On iPhone, use Safari's **Share → Add to Home Screen** and enable **Open as Web App** if prompted. In Chrome or Edge, use the install option in the browser menu. Opening the app offline shows a retry page. Reading mail and downloading attachments require a connection.
 
+## Reading HTML mail
+
+The reader displays the message's own styles, tables and embedded images in a sandbox. Use **Plain text** to switch to the text view. Scripts, forms and embedded pages stay disabled.
+
+Remote content is blocked by default. **External resources** lists the image, stylesheet and font addresses declared in the message, including its CSS. Opening the list sends no requests to those addresses. It excludes ordinary links and resources referenced only by a remote stylesheet.
+
+- Choose **Load remote content** to allow HTTPS images, stylesheets and fonts until you leave that message. HTTP resources stay blocked.
+- Open **Settings** at the bottom of the sidebar or mobile folder menu to change **Automatically load remote content** for the whole mailbox. Other devices pick up changes when you return to the app or open a message.
+
+When allowed, the browser contacts remote servers directly. This can reveal your IP address and tell the sender when you open the message.
+
 ## Deploy with Docker Compose
 
 The [Compose configuration](compose.yaml) uses `ghcr.io/rhnu/rookery`. To deploy on a Linux x86-64 host, copy `compose.yaml` and [.env.example](.env.example) into the same directory.
@@ -25,7 +36,9 @@ The server listens on host loopback port 8080. Point an HTTPS reverse proxy at `
 
 Login, logout and mailbox changes require a browser `Origin` matching the configured scheme, hostname and port. The reverse proxy should pass this header through. The Worker authenticates independently with its bearer token and can deliver to a different hostname.
 
-Compose mounts a named volume at `/data`. Keep the volume when replacing the container. Before upgrading an existing deployment, update its `compose.yaml`, set `ROOKERY_ORIGIN` in `.env`, and take a [database backup](#back-up-and-restore). The server adds the notification queue to the existing mailbox on startup. To update a pinned deployment, change the image tag before running the two commands above.
+Compose mounts a named volume at `/data`. Keep the volume when replacing the container. Before upgrading an existing deployment, update its `compose.yaml`, set `ROOKERY_ORIGIN` in `.env`, and take a [database backup](#back-up-and-restore). The server migrates the database on startup. Older HTML messages regain their formatting from the original MIME when first opened. To update a pinned deployment, change the image tag before running the two commands above.
+
+The reverse proxy should preserve the browser's `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers and the server's per-response `Content-Security-Policy`. The reader only permits remote content for same-origin iframe requests.
 
 ## Connect Cloudflare Email Routing
 

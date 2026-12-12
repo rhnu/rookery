@@ -16,14 +16,18 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tracing::{debug, error, info};
 
+#[cfg(test)]
+mod tests;
+
 use crate::{
     auth::Auth,
+    mime::MAX_EMAIL_BYTES,
     origin::SiteOrigin,
-    store::{ListQuery, MessageChange, Store, StoreError},
+    store::{ListQuery, MailSettings, MessageChange, Store, StoreError},
 };
 
-const MAX_EMAIL_BYTES: usize = 25 * 1024 * 1024;
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self' about:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'";
+const BODY_POLICY: &str = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-popups allow-popups-to-escape-sandbox";
 
 #[derive(Clone)]
 pub struct App {
@@ -50,9 +54,11 @@ impl App {
 pub fn router(app: App) -> Router {
     let mailbox = Router::new()
         .route("/api/logout", post(logout))
+        .route("/api/settings", get(settings).post(save_settings))
         .route("/api/folders", get(folders).post(create_folder))
         .route("/api/messages", get(list))
         .route("/api/messages/{id}", get(detail).post(update))
+        .route("/api/messages/{id}/body", get(html_body))
         .route("/api/messages/{id}/attachments/{part}", get(attachment))
         .route_layer(middleware::from_fn_with_state(app.clone(), require_session));
     let inbound = Router::new()
@@ -85,14 +91,12 @@ async fn response_headers(request: Request, next: Next) -> Response {
         HeaderValue::from_static("nosniff"),
     );
     // Some browsers suppress the Origin on same-origin POSTs under no-referrer.
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("same-origin"),
-    );
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(PAGE_POLICY),
-    );
+    headers
+        .entry(header::REFERRER_POLICY)
+        .or_insert(HeaderValue::from_static("same-origin"));
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(PAGE_POLICY));
     response
 }
 
@@ -220,6 +224,24 @@ async fn folders(State(app): State<App>) -> ApiResult<impl IntoResponse> {
     Ok(Json(app.database(|store| store.folders()).await?))
 }
 
+async fn settings(State(app): State<App>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.database(|store| store.settings()).await?))
+}
+
+async fn save_settings(
+    State(app): State<App>,
+    Input(settings): Input<MailSettings>,
+) -> ApiResult<impl IntoResponse> {
+    let settings = app
+        .database(move |store| store.save_settings(settings))
+        .await?;
+    info!(
+        auto_load_remote_content = settings.auto_load_remote_content,
+        "updated mailbox settings"
+    );
+    Ok(Json(settings))
+}
+
 #[derive(Deserialize)]
 struct NewFolder {
     name: String,
@@ -254,6 +276,71 @@ async fn detail(State(app): State<App>, Path(id): Path<i64>) -> ApiResult<impl I
         .await?
         .ok_or_else(ApiError::missing)?;
     Ok(Json(message))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum RemoteContent {
+    #[default]
+    Block,
+    Auto,
+    Once,
+}
+
+#[derive(Deserialize)]
+struct BodyQuery {
+    #[serde(default)]
+    remote: RemoteContent,
+}
+
+impl RemoteContent {
+    fn policy(&self, auto_load: bool, headers: &HeaderMap) -> String {
+        // A direct navigation to a copied reader URL must not grant permission.
+        let in_reader = headers
+            .get("sec-fetch-dest")
+            .is_some_and(|value| value == "iframe")
+            && headers
+                .get("sec-fetch-site")
+                .is_some_and(|value| value == "same-origin");
+        let remote = in_reader
+            && match self {
+                Self::Block => false,
+                Self::Auto => auto_load,
+                Self::Once => true,
+            };
+        let https = if remote { " https:" } else { "" };
+        format!(
+            "{BODY_POLICY}; img-src data:{https}; style-src 'unsafe-inline'{https}; font-src data:{https}"
+        )
+    }
+}
+
+/// The mailbox CSP would also apply to srcdoc. A separate response lets this
+/// sandbox display the sender's CSS without granting that permission to the app.
+async fn html_body(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Query(query): Query<BodyQuery>,
+    headers: HeaderMap,
+) -> ApiResult<impl IntoResponse> {
+    let (document, auto_load) = app
+        .database(move |store| store.html_body(id))
+        .await?
+        .ok_or_else(ApiError::missing)?;
+    let policy = query.remote.policy(auto_load, &headers);
+    debug!(message_id = id, %policy, "serving sandboxed HTML body");
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8".to_owned()),
+            (header::CONTENT_SECURITY_POLICY, policy),
+            (header::REFERRER_POLICY, "no-referrer".to_owned()),
+            (
+                header::HeaderName::from_static("x-dns-prefetch-control"),
+                "off".to_owned(),
+            ),
+        ],
+        document,
+    ))
 }
 
 async fn update(

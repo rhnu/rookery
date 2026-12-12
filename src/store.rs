@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use crate::mime::ExternalResource;
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, ToSql, params};
 use serde::{Deserialize, Serialize};
@@ -66,8 +67,14 @@ pub struct MessageDetail {
     #[serde(flatten)]
     pub summary: MessageSummary,
     pub text: Option<String>,
-    pub html: Option<String>,
+    pub has_html: bool,
+    pub external_resources: Vec<ExternalResource>,
     pub attachments: Vec<AttachmentSummary>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct MailSettings {
+    pub auto_load_remote_content: bool,
 }
 
 #[derive(Serialize)]
@@ -200,21 +207,29 @@ impl Store {
 
     pub fn detail(&self, id: i64) -> Result<Option<MessageDetail>> {
         let mut connection = self.connect()?;
+        processing::restore_legacy_html(&connection, id)?;
         // The summary and attachment names must reflect the same committed parse result.
         let transaction = connection
             .transaction()
             .context("begin message detail query")?;
-        let mut detail = match transaction
+        let (mut detail, resources) = match transaction
             .query_row(
-                &format!("SELECT {SUMMARY_COLUMNS}, text, html FROM messages WHERE id = ?"),
+                &format!(
+                    "SELECT {SUMMARY_COLUMNS}, text, html IS NOT NULL AS has_html,
+                          external_resources FROM messages WHERE id = ?"
+                ),
                 [id],
                 |row| {
-                    Ok(MessageDetail {
-                        summary: read_summary(row)?,
-                        text: row.get("text")?,
-                        html: row.get("html")?,
-                        attachments: Vec::new(),
-                    })
+                    Ok((
+                        MessageDetail {
+                            summary: read_summary(row)?,
+                            text: row.get("text")?,
+                            has_html: row.get("has_html")?,
+                            external_resources: Vec::new(),
+                            attachments: Vec::new(),
+                        },
+                        row.get::<_, Option<String>>("external_resources")?,
+                    ))
                 },
             )
             .optional()
@@ -223,6 +238,10 @@ impl Store {
             Some(detail) => detail,
             None => return Ok(None),
         };
+        if let Some(resources) = resources {
+            detail.external_resources = serde_json::from_str(&resources)
+                .with_context(|| format!("decode external resource list for message {id}"))?;
+        }
 
         let mut statement = transaction.prepare(
             "SELECT part, name, length(data) FROM attachments WHERE message_id = ? ORDER BY part",
@@ -239,6 +258,46 @@ impl Store {
             .collect::<rusqlite::Result<_>>()
             .with_context(|| format!("read attachments for message {id}"))?;
         Ok(Some(detail))
+    }
+
+    /// Consult the current mailbox preference in the same read as the document.
+    pub fn html_body(&self, id: i64) -> Result<Option<(String, bool)>> {
+        let connection = self.connect()?;
+        processing::restore_legacy_html(&connection, id)?;
+        connection.query_row(
+            "SELECT m.html, s.auto_load_remote_content FROM messages m CROSS JOIN mailbox_settings s
+             WHERE m.id = ? AND m.status = 'ready' AND m.html IS NOT NULL",
+            [id], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional().with_context(|| format!("read HTML body for message {id}"))
+    }
+
+    pub fn settings(&self) -> Result<MailSettings> {
+        self.connect()?
+            .query_row(
+                "SELECT auto_load_remote_content FROM mailbox_settings WHERE id = 1",
+                [],
+                |row| {
+                    Ok(MailSettings {
+                        auto_load_remote_content: row.get(0)?,
+                    })
+                },
+            )
+            .context("read mailbox settings")
+    }
+
+    pub fn save_settings(&self, settings: MailSettings) -> Result<MailSettings> {
+        self.connect()?
+            .query_row(
+                "UPDATE mailbox_settings SET auto_load_remote_content = ? WHERE id = 1
+             RETURNING auto_load_remote_content",
+                [settings.auto_load_remote_content],
+                |row| {
+                    Ok(MailSettings {
+                        auto_load_remote_content: row.get(0)?,
+                    })
+                },
+            )
+            .context("save mailbox settings")
     }
 
     pub fn attachment(&self, id: i64, part: i64) -> Result<Option<AttachmentData>> {

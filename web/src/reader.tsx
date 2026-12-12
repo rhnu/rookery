@@ -1,3 +1,4 @@
+import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import {
   ArrowLeft,
@@ -8,6 +9,7 @@ import {
   Folder,
   FolderInput,
   Inbox,
+  List,
   LoaderCircle,
   Mail,
   MailOpen,
@@ -15,11 +17,17 @@ import {
   RotateCcw,
   Star,
   Trash2,
+  X,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type Ref } from "react";
 import { Button } from "./components/ui/button";
 import { IconButton, MailState, MailTime, mailSubject } from "./mail-controls";
-import type { Folder as MailFolder, MessageChange, MessageDetail } from "./mail-data";
+import type {
+  ExternalResource,
+  Folder as MailFolder,
+  MessageChange,
+  MessageDetail,
+} from "./mail-data";
 
 export function messageActions(message: MessageDetail) {
   return {
@@ -56,16 +64,82 @@ function attachmentSize(bytes: number) {
   return `${fileSize.format(bytes / 1024 ** 2)} MB`;
 }
 
+const resourceKinds = { image: "Image", stylesheet: "Stylesheet", font: "Font" } as const;
+
+function isHttps(resource: ExternalResource) {
+  return resource.url.startsWith("https://");
+}
+
+function ExternalResources({
+  resources,
+  button,
+}: {
+  resources: ExternalResource[];
+  button: Ref<HTMLButtonElement>;
+}) {
+  return (
+    <Dialog.Root>
+      <Dialog.Trigger
+        ref={button}
+        render={
+          <Button size="sm" variant="ghost">
+            <List /> External resources ({resources.length})
+          </Button>
+        }
+      />
+      <Dialog.Portal>
+        <Dialog.Backdrop className="mail-overlay" />
+        <Dialog.Viewport className="mail-overlay-viewport">
+          <Dialog.Popup className="mail-dialog mail-resources-dialog" data-mail-reader-dialog="">
+            <div className="mail-dialog-header">
+              <Dialog.Title className="mail-dialog-title">External resources</Dialog.Title>
+              <Dialog.Close
+                render={
+                  <IconButton label="Close external resources">
+                    <X />
+                  </IconButton>
+                }
+              />
+            </div>
+            <Dialog.Description>
+              These addresses are declared directly in the HTML message.
+            </Dialog.Description>
+            <ul
+              className="mail-resources-list"
+              aria-label="External resource addresses"
+              tabIndex={0}
+            >
+              {resources.map((resource) => (
+                <li key={`${resource.kind}:${resource.url}`}>
+                  <span className="mail-resource-kind">{resourceKinds[resource.kind]}</span>
+                  {!isHttps(resource) && (
+                    <span className="mail-resource-blocked">Always blocked (requires HTTPS)</span>
+                  )}
+                  <code>{resource.url}</code>
+                </li>
+              ))}
+            </ul>
+          </Dialog.Popup>
+        </Dialog.Viewport>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
 function MessageContent({
   message,
   fetching,
+  autoLoadRemote,
   refresh,
 }: {
   message: MessageDetail;
   fetching: boolean;
+  autoLoadRemote: boolean;
   refresh: () => void;
 }) {
   const [format, setFormat] = useState<"text" | "html">("html");
+  const [allowRemoteOnce, setAllowRemoteOnce] = useState(false);
+  const resourcesButton = useRef<HTMLButtonElement>(null);
 
   if (message.status === "pending") {
     return (
@@ -93,38 +167,67 @@ function MessageContent({
     );
   }
 
-  // The server sanitizes this fragment. The frame blocks automatic network requests.
-  const htmlPreview = `<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; base-uri 'none'; form-action 'none'"></head><body>${message.html ?? ""}</body></html>`;
+  const showHtml = message.has_html && (format === "html" || !message.text);
+  const showFormats = message.has_html && Boolean(message.text);
+  const resources = message.has_html ? message.external_resources : [];
+  const hasHttps = resources.some(isHttps);
+  const remoteMode = hasHttps ? (allowRemoteOnce ? "once" : autoLoadRemote ? "auto" : null) : null;
+  const bodyUrl = `/api/messages/${message.id}/body${remoteMode ? `?remote=${remoteMode}` : ""}`;
 
   return (
     <>
-      {message.html && message.text && (
-        <div className="mail-body-formats" role="group" aria-label="Message format">
-          {(
-            [
-              ["html", "HTML"],
-              ["text", "Plain text"],
-            ] as const
-          ).map(([value, label]) => (
-            <Button
-              key={value}
-              size="xs"
-              variant={format === value ? "secondary" : "ghost"}
-              aria-pressed={format === value}
-              onClick={() => setFormat(value)}
-            >
-              {label}
-            </Button>
-          ))}
+      {(showFormats || resources.length > 0) && (
+        <div className="mail-body-controls">
+          {showFormats && (
+            <div className="mail-body-formats" role="group" aria-label="Message format">
+              {(
+                [
+                  ["html", "HTML"],
+                  ["text", "Plain text"],
+                ] as const
+              ).map(([value, label]) => (
+                <Button
+                  key={value}
+                  size="sm"
+                  variant={format === value ? "secondary" : "ghost"}
+                  aria-pressed={format === value}
+                  onClick={() => setFormat(value)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+          )}
+          {resources.length > 0 && (
+            <ExternalResources resources={resources} button={resourcesButton} />
+          )}
         </div>
       )}
-      {message.html && (format === "html" || !message.text) ? (
+      {showHtml && resources.length > 0 && (
+        <div className="mail-remote-content">
+          <p role="status">{remoteMode ? "HTTPS content allowed" : "Remote content blocked"}</p>
+          {hasHttps && !remoteMode && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                resourcesButton.current?.focus({ preventScroll: true });
+                setAllowRemoteOnce(true);
+              }}
+            >
+              Load remote content
+            </Button>
+          )}
+        </div>
+      )}
+      {showHtml ? (
         <iframe
+          key={bodyUrl}
           className="mail-html-frame"
           title="HTML message body"
           sandbox="allow-popups allow-popups-to-escape-sandbox"
           referrerPolicy="no-referrer"
-          srcDoc={htmlPreview}
+          src={bodyUrl}
         />
       ) : message.text ? (
         <div className="mail-plain-body">{message.text}</div>
@@ -164,6 +267,7 @@ export default function MailReader({
   message,
   error,
   fetching,
+  autoLoadRemote,
   folders,
   pending,
   onClose,
@@ -175,6 +279,7 @@ export default function MailReader({
   message?: MessageDetail;
   error: string | null;
   fetching: boolean;
+  autoLoadRemote: boolean;
   folders: MailFolder[];
   pending: boolean;
   onClose: () => void;
@@ -312,7 +417,12 @@ export default function MailReader({
                 Couldn’t refresh the message. {error}
               </p>
             )}
-            <MessageContent message={message} fetching={fetching} refresh={refresh} />
+            <MessageContent
+              message={message}
+              fetching={fetching}
+              autoLoadRemote={autoLoadRemote}
+              refresh={refresh}
+            />
           </article>
         ) : error ? (
           <MailState

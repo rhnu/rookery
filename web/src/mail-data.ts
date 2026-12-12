@@ -42,9 +42,15 @@ export interface AttachmentSummary {
   size: number;
 }
 
+export interface ExternalResource {
+  kind: "image" | "stylesheet" | "font";
+  url: string;
+}
+
 export interface MessageDetail extends MessageSummary {
   text: string | null;
-  html: string | null;
+  has_html: boolean;
+  external_resources: ExternalResource[];
   attachments: AttachmentSummary[];
 }
 
@@ -152,7 +158,13 @@ export function projectMessageChange(
 function cachedSummary(client: QueryClient, id: number): MessageSummary | undefined {
   const detail = client.getQueryData<MessageDetail>(messageKey(id));
   if (detail) {
-    const { text: _text, html: _html, attachments: _attachments, ...summary } = detail;
+    const {
+      text: _text,
+      has_html: _hasHtml,
+      external_resources: _externalResources,
+      attachments: _attachments,
+      ...summary
+    } = detail;
     return summary;
   }
 

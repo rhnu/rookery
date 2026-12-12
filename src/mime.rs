@@ -1,19 +1,21 @@
-use std::{borrow::Cow, collections::HashMap};
-
-use ammonia::{Builder, UrlRelative};
 use mail_parser::{Message, MessageParser, PartKind, html_to_text, preview_html, preview_text};
 use thiserror::Error;
 
+mod css;
+mod html;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use html::{ExternalResource, HtmlBody, ResourceKind};
+
+pub(crate) const MAX_EMAIL_BYTES: usize = 25 * 1024 * 1024;
 const NOTIFICATION_PREVIEW_BYTES: usize = 200;
 
 pub(crate) struct ParsedMessage {
     pub sender: Option<String>,
     pub subject: String,
     pub text: Option<String>,
-    pub html: Option<String>,
+    pub html: Option<HtmlBody>,
     pub preview: Option<String>,
     pub attachments: Vec<ParsedAttachment>,
 }
@@ -33,7 +35,7 @@ impl ParsedMessage {
         let text = self.text.as_deref().unwrap_or_default();
         let mut search_body = text.to_lowercase();
         if let Some(html) = &self.html {
-            let html_text = html_to_text(html);
+            let html_text = html_to_text(&html.document);
             if html_text != text {
                 search_body.push('\n');
                 search_body.push_str(&html_text.to_lowercase());
@@ -43,7 +45,13 @@ impl ParsedMessage {
     }
 }
 
-/// Decodes a message and permits inert formatting and explicit web links in its preview.
+/// Recover a previously stripped HTML body without reprocessing delivery or notifications.
+pub(crate) fn restore_html(raw: &[u8]) -> Result<Option<HtmlBody>, ParseError> {
+    let message = MessageParser::new().parse(raw).ok_or(ParseError)?;
+    Ok(html::render(&message))
+}
+
+/// Decode the MIME alternatives, notification text and downloadable attachments.
 pub(crate) fn parse(raw: &[u8], include_preview: bool) -> Result<ParsedMessage, ParseError> {
     let message = MessageParser::new().parse(raw).ok_or(ParseError)?;
     let mut text_parts = Vec::new();
@@ -62,22 +70,12 @@ pub(crate) fn parse(raw: &[u8], include_preview: bool) -> Result<ParsedMessage, 
         text_parts.push(text);
     }
     let text = (!text_parts.is_empty()).then(|| text_parts.join("\n"));
-    let has_html = message
-        .html_body()
-        .any(|part| matches!(part.kind(), PartKind::Html));
-    let html = has_html.then(|| {
-        let sanitizer = html_sanitizer();
-        message
-            .html_bodies()
-            .map(|part| sanitizer.clean(&part).to_string())
-            .collect::<Vec<_>>()
-            .join("\n")
-    });
+    let html = html::render(&message);
     if include_preview
         && preview.is_none()
         && let Some(html) = &html
     {
-        let text = preview_html(html, NOTIFICATION_PREVIEW_BYTES);
+        let text = preview_html(&html.document, NOTIFICATION_PREVIEW_BYTES);
         if !text.is_empty() {
             preview = Some(text);
         }
@@ -142,89 +140,4 @@ fn attachment_basename(name: &str) -> Option<String> {
         "" | "." | ".." => None,
         safe => Some(safe.into()),
     }
-}
-
-fn html_sanitizer() -> Builder<'static> {
-    let mut sanitizer = Builder::default();
-    sanitizer
-        .tags(
-            [
-                "a",
-                "abbr",
-                "b",
-                "bdi",
-                "bdo",
-                "blockquote",
-                "br",
-                "caption",
-                "cite",
-                "code",
-                "dd",
-                "del",
-                "div",
-                "dl",
-                "dt",
-                "em",
-                "h1",
-                "h2",
-                "h3",
-                "h4",
-                "h5",
-                "h6",
-                "hr",
-                "i",
-                "ins",
-                "kbd",
-                "li",
-                "mark",
-                "ol",
-                "p",
-                "pre",
-                "q",
-                "s",
-                "small",
-                "span",
-                "strong",
-                "sub",
-                "sup",
-                "table",
-                "tbody",
-                "td",
-                "tfoot",
-                "th",
-                "thead",
-                "tr",
-                "u",
-                "ul",
-            ]
-            .into_iter()
-            .collect(),
-        )
-        .generic_attributes(["dir", "lang", "title"].into_iter().collect())
-        .tag_attributes(HashMap::from([
-            ("a", ["href"].into_iter().collect()),
-            ("td", ["colspan", "rowspan"].into_iter().collect()),
-            ("th", ["colspan", "rowspan"].into_iter().collect()),
-        ]))
-        .clean_content_tags(
-            [
-                "script", "style", "template", "iframe", "object", "svg", "math",
-            ]
-            .into_iter()
-            .collect(),
-        )
-        .url_schemes(["https", "http"].into_iter().collect())
-        .url_relative(UrlRelative::Deny)
-        .attribute_filter(|_, attribute, value| {
-            if attribute == "href" {
-                let (scheme, _) = value.split_once("://")?;
-                if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-                    return None;
-                }
-            }
-            Some(Cow::Borrowed(value))
-        })
-        .set_tag_attribute_value("a", "target", "_blank")
-        .link_rel(Some("noopener noreferrer"));
-    sanitizer
 }
