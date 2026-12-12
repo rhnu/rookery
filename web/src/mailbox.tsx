@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { CommandDialog, IconButton, type MailCommand } from "./mail-controls";
@@ -38,18 +39,9 @@ import { activateMailLink, MailFiltersForm, MessageList } from "./mail-list";
 import { MailSettingsDialog, useMailSettings } from "./mail-settings";
 import { mailHref } from "./navigation";
 import MailReader, { messageActions, moveDestinations } from "./reader";
+import { requestError } from "./request-error";
 import "./mailbox.css";
 
-const builtInFolders = [
-  { id: "inbox", name: "Inbox", icon: Inbox, empty: "New messages will appear here." },
-  { id: "starred", name: "Starred", icon: Star, empty: "Star a message to find it here." },
-  {
-    id: "trash",
-    name: "Trash",
-    icon: Trash2,
-    empty: "Messages you move to Trash will appear here.",
-  },
-];
 const useCommandKey = /Mac|iPhone|iPad/.test(navigator.platform);
 const compactScreen = "(max-width: 740px)";
 const drawerScreen = "(max-width: 930px)";
@@ -63,7 +55,7 @@ type MailboxProps = {
   signingOut: boolean;
 };
 
-type FolderItem = { id: string; name: string; icon: typeof Inbox };
+type FolderItem = { id: string; name: string; icon: typeof Inbox; empty?: string };
 
 function folderStillMatches(folder: string, change: MessageChange, message?: MessageDetail) {
   switch (change.action) {
@@ -80,10 +72,6 @@ function folderStillMatches(folder: string, change: MessageChange, message?: Mes
   }
 }
 
-function requestError(error: unknown) {
-  return error instanceof Error ? error.message : "Please try again.";
-}
-
 export default function Mailbox({
   folder,
   messageId,
@@ -92,6 +80,7 @@ export default function Mailbox({
   onLogout,
   signingOut,
 }: MailboxProps) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const folders = useFolders();
   const messages = useMessages(folder, filters);
@@ -104,15 +93,19 @@ export default function Mailbox({
   const locationRef = useRef(location);
   const detail = message.data;
   const items = messages.data?.pages.flat() ?? [];
+  const builtInFolders = [
+    { id: "inbox", name: t("folders.inbox"), icon: Inbox, empty: t("folders.emptyInbox") },
+    { id: "starred", name: t("folders.starred"), icon: Star, empty: t("folders.emptyStarred") },
+    { id: "trash", name: t("folders.trash"), icon: Trash2, empty: t("folders.emptyTrash") },
+  ];
   const customFolders = (folders.data ?? []).map(({ id, name }) => ({
     id: String(id),
     name,
     icon: Folder,
   }));
-  const folderInfo = [...builtInFolders, ...customFolders].find((item) => item.id === folder);
-  const folderEmpty =
-    builtInFolders.find((item) => item.id === folder)?.empty ??
-    "Messages you move to this folder will appear here.";
+  const allFolders: FolderItem[] = [...builtInFolders, ...customFolders];
+  const folderInfo = allFolders.find((item) => item.id === folder);
+  const folderEmpty = folderInfo?.empty ?? t("folders.emptyFolder");
   const FolderIcon = folderInfo?.icon ?? Folder;
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -120,8 +113,8 @@ export default function Mailbox({
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [folderName, setFolderName] = useState("");
-  const [folderError, setFolderError] = useState<string>();
-  const [notice, setNotice] = useState<{ id: number; change: MessageChange; message: string }>();
+  const [folderError, setFolderError] = useState<{ error: unknown } | "empty">();
+  const [notice, setNotice] = useState<{ id: number; change: MessageChange; error: unknown }>();
   const listHeading = useRef<HTMLHeadingElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -196,7 +189,7 @@ export default function Mailbox({
           navigate({ folder: current.folder, filters: current.filters }, true);
         }
       } catch (error) {
-        setNotice({ id, change, message: requestError(error) });
+        setNotice({ id, change, error });
       } finally {
         submitting.current.delete(id);
       }
@@ -311,30 +304,30 @@ export default function Mailbox({
   const commands: MailCommand[] = [
     {
       id: "search",
-      title: "Search messages",
+      title: t("actions.search"),
       icon: <Search />,
       keys: "/",
       focusManaged: true,
       act: focusSearch,
     },
-    ...[...builtInFolders, ...customFolders].map(({ id, name, icon: Icon }) => ({
+    ...allFolders.map(({ id, name, icon: Icon }) => ({
       id: `view-${id}`,
-      title: `Go to ${name}`,
+      title: t("actions.goTo", { folder: name }),
       icon: <Icon />,
       focusManaged: true,
       act: () => openFolder(id),
     })),
     {
       id: "new-folder",
-      title: "New folder",
+      title: t("folders.new"),
       icon: <Plus />,
       focusManaged: true,
       act: openCreateFolder,
     },
-    { id: "refresh", title: "Refresh mailbox", icon: <RefreshCw />, act: refreshMailbox },
+    { id: "refresh", title: t("actions.refresh"), icon: <RefreshCw />, act: refreshMailbox },
     {
       id: "toggle-unread",
-      title: filters.unread ? "Show all messages" : "Show unread messages",
+      title: filters.unread ? t("actions.all") : t("actions.unread"),
       icon: <Inbox />,
       act: () => applyFilters({ ...filters, unread: filters.unread ? undefined : true }),
     },
@@ -343,14 +336,14 @@ export default function Mailbox({
   if (messageId) {
     commands.push({
       id: "back",
-      title: "Back to messages",
+      title: t("actions.back"),
       icon: <ArrowLeft />,
       focusManaged: true,
       act: closeReader,
     });
   }
   if (detail && !pendingChanges.has(detail.id)) {
-    for (const [id, action] of Object.entries(messageActions(detail))) {
+    for (const [id, action] of Object.entries(messageActions(detail, t))) {
       commands.push({
         id,
         title: action.label,
@@ -358,17 +351,17 @@ export default function Mailbox({
         act: () => submitChange(detail.id, action.change),
       });
     }
-    for (const destination of moveDestinations(detail, folders.data ?? [])) {
+    for (const destination of moveDestinations(detail, folders.data ?? [], t)) {
       commands.push({
         id: `move-${destination.id}`,
-        title: `Move to ${destination.name}`,
+        title: t("actions.moveTo", { folder: destination.name }),
         icon: <ArrowUpRight />,
         act: () => submitChange(detail.id, { action: "move", folder: destination.id }),
       });
     }
   }
   if (!signingOut)
-    commands.push({ id: "logout", title: "Sign out", icon: <LogOut />, act: onLogout });
+    commands.push({ id: "logout", title: t("session.signOut"), icon: <LogOut />, act: onLogout });
 
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
@@ -437,17 +430,14 @@ export default function Mailbox({
   function renderNavigation(inDrawer = false) {
     return (
       <>
-        <nav className="mail-navigation" aria-label="Mailbox folders">
-          <div className="mail-nav-section">
-            <h2 className="mail-nav-heading">Mailbox</h2>
-            {builtInFolders.map(folderLink)}
-          </div>
+        <nav className="mail-navigation" aria-label={t("folders.navigation")}>
+          <div className="mail-nav-section">{builtInFolders.map(folderLink)}</div>
           <div className="mail-nav-section">
             <div className="mail-nav-heading">
-              <h2>Folders</h2>
+              <h2>{t("folders.custom")}</h2>
               <IconButton
                 ref={inDrawer ? undefined : folderTrigger}
-                label="New folder"
+                label={t("folders.new")}
                 onClick={openCreateFolder}
               >
                 <Plus />
@@ -456,9 +446,9 @@ export default function Mailbox({
             {customFolders.map(folderLink)}
             {folders.isError && (
               <div role="alert" className="mail-folder-error">
-                <p>Couldn’t load folders.</p>
+                <p>{t("folders.loadFailed")}</p>
                 <Button size="sm" variant="ghost" onClick={() => void folders.refetch()}>
-                  Try again
+                  {t("common.retry")}
                 </Button>
               </div>
             )}
@@ -472,10 +462,10 @@ export default function Mailbox({
             aria-haspopup="dialog"
             onClick={openSettings}
           >
-            <Settings /> Settings
+            <Settings /> {t("settings.title")}
           </Button>
           <Button variant="ghost" size="sm" disabled={signingOut} onClick={onLogout}>
-            <LogOut /> {signingOut ? "Signing out…" : "Sign out"}
+            <LogOut /> {signingOut ? t("session.signingOut") : t("session.signOut")}
           </Button>
         </div>
       </>
@@ -499,7 +489,7 @@ export default function Mailbox({
             <Dialog.Trigger
               className="mail-mobile-nav"
               render={
-                <IconButton ref={drawerTrigger} label="Open folders">
+                <IconButton ref={drawerTrigger} label={t("folders.open")}>
                   <Menu />
                 </IconButton>
               }
@@ -514,10 +504,13 @@ export default function Mailbox({
                 }}
               >
                 <div className="mail-drawer-header">
-                  <Dialog.Title>Rookery</Dialog.Title>
+                  <Dialog.Title className="mail-brand">
+                    <img src="/icons/rookery.svg" width="27" height="27" alt="" />
+                    Rookery
+                  </Dialog.Title>
                   <Dialog.Close
                     render={
-                      <IconButton label="Close folders">
+                      <IconButton label={t("folders.close")}>
                         <X />
                       </IconButton>
                     }
@@ -534,12 +527,12 @@ export default function Mailbox({
           className="mail-commands-trigger"
           variant="outline"
           size="sm"
-          aria-label="Open commands"
+          aria-label={t("commands.open")}
           aria-keyshortcuts={useCommandKey ? "Meta+K" : "Control+K"}
           onClick={() => setCommandsOpen(true)}
         >
           <Command />
-          <span>Commands</span>
+          <span>{t("commands.title")}</span>
           <kbd>{useCommandKey ? "⌘ K" : "Ctrl K"}</kbd>
         </Button>
       </header>
@@ -549,11 +542,10 @@ export default function Mailbox({
           <div className="mail-list-header">
             <div className="mail-folder-bar">
               <h1 ref={listHeading} id="mail-folder-title" tabIndex={-1}>
-                {folderInfo?.name ?? "Folder"}
+                {folderInfo?.name ?? t("folders.folder")}
               </h1>
               <IconButton
-                variant="outline"
-                label="Refresh mailbox"
+                label={t("actions.refresh")}
                 disabled={refreshing}
                 onClick={refreshMailbox}
               >
@@ -576,10 +568,10 @@ export default function Mailbox({
             nextPage={messages.hasNextPage}
             error={
               messages.isError && !messages.isFetchNextPageError
-                ? requestError(messages.error)
+                ? requestError(t, messages.error)
                 : null
             }
-            pageError={messages.isFetchNextPageError ? requestError(messages.error) : null}
+            pageError={messages.isFetchNextPageError ? requestError(t, messages.error) : null}
             emptyDescription={folderEmpty}
             emptyIcon={<FolderIcon />}
             pendingChanges={pendingChanges}
@@ -595,19 +587,21 @@ export default function Mailbox({
             onClearFilters={clearFilters}
           />
         </section>
-        <MailReader
-          messageId={messageId}
-          message={detail}
-          error={message.isError ? requestError(message.error) : null}
-          fetching={message.isFetching}
-          autoLoadRemote={settings.autoLoadRemote}
-          folders={folders.data ?? []}
-          pending={messageId !== undefined && pendingChanges.has(messageId)}
-          onClose={closeReader}
-          onChange={submitChange}
-          onRecipientFilter={filterByRecipient}
-          refresh={() => void message.refetch()}
-        />
+        {(messageId !== undefined || items.length > 0) && (
+          <MailReader
+            messageId={messageId}
+            message={detail}
+            error={message.isError ? requestError(t, message.error) : null}
+            fetching={message.isFetching}
+            autoLoadRemote={settings.autoLoadRemote}
+            folders={folders.data ?? []}
+            pending={messageId !== undefined && pendingChanges.has(messageId)}
+            onClose={closeReader}
+            onChange={submitChange}
+            onRecipientFilter={filterByRecipient}
+            refresh={() => void message.refetch()}
+          />
+        )}
       </main>
       <CommandDialog open={commandsOpen} onOpenChange={setCommandsOpen} commands={commands} />
       <MailSettingsDialog
@@ -641,14 +635,14 @@ export default function Mailbox({
                   : folderTrigger.current;
               }}
             >
-              <Dialog.Title className="mail-dialog-title">New folder</Dialog.Title>
+              <Dialog.Title className="mail-dialog-title">{t("folders.new")}</Dialog.Title>
               <form
                 onSubmit={async (event) => {
                   event.preventDefault();
                   if (createFolder.isPending) return;
                   const name = folderName.trim();
                   if (!name) {
-                    setFolderError("Enter a folder name.");
+                    setFolderError("empty");
                     folderInput.current?.focus();
                     return;
                   }
@@ -659,11 +653,11 @@ export default function Mailbox({
                     setFolderDialogOpen(false);
                     openFolder(String(created.id));
                   } catch (error) {
-                    setFolderError(requestError(error));
+                    setFolderError({ error });
                   }
                 }}
               >
-                <label htmlFor="mail-new-folder-name">Name</label>
+                <label htmlFor="mail-new-folder-name">{t("folders.name")}</label>
                 <Input
                   id="mail-new-folder-name"
                   ref={folderInput}
@@ -678,19 +672,21 @@ export default function Mailbox({
                 />
                 {folderError && (
                   <p id="mail-new-folder-error" className="mail-inline-error" role="alert">
-                    {folderError}
+                    {folderError === "empty"
+                      ? t("folders.missingName")
+                      : requestError(t, folderError.error)}
                   </p>
                 )}
                 <div className="mail-dialog-actions">
                   <Dialog.Close
                     render={
                       <Button size="sm" variant="outline" disabled={createFolder.isPending}>
-                        Cancel
+                        {t("common.cancel")}
                       </Button>
                     }
                   />
                   <Button size="sm" type="submit" disabled={createFolder.isPending}>
-                    {createFolder.isPending ? "Creating…" : "Create folder"}
+                    {createFolder.isPending ? t("folders.creating") : t("folders.create")}
                   </Button>
                 </div>
               </form>
@@ -702,16 +698,16 @@ export default function Mailbox({
         <div className="mail-notice">
           <CircleAlert size={16} aria-hidden="true" />
           <p role="alert">
-            <strong>Couldn’t update the message.</strong> {notice.message}
+            <strong>{t("messages.changeFailed")}</strong> {requestError(t, notice.error)}
           </p>
           <Button
             size="sm"
             variant="outline"
             onClick={() => submitChange(notice.id, notice.change)}
           >
-            Try again
+            {t("common.retry")}
           </Button>
-          <IconButton label="Dismiss notice" onClick={() => setNotice(undefined)}>
+          <IconButton label={t("common.dismiss")} onClick={() => setNotice(undefined)}>
             <X />
           </IconButton>
         </div>

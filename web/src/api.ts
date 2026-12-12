@@ -1,9 +1,9 @@
 export class ApiError extends Error {
   constructor(
     readonly status: number,
-    message: string,
+    readonly detail?: string,
   ) {
-    super(message);
+    super(detail ?? `Request failed (HTTP ${status}).`);
     this.name = "ApiError";
   }
 }
@@ -25,9 +25,7 @@ export async function request<T>(
     const failure = await response.json().catch(() => null);
     throw new ApiError(
       response.status,
-      typeof failure?.error === "string"
-        ? failure.error
-        : `Request failed (HTTP ${response.status}).`,
+      typeof failure?.error === "string" ? failure.error : undefined,
     );
   }
   return response.status === 204 ? (undefined as T) : response.json();

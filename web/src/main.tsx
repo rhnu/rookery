@@ -9,7 +9,9 @@ import {
 } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { AuthProvider, SessionGate } from "./session";
+import { useTranslation } from "react-i18next";
+import "./i18n";
+import { AuthProvider, Entry, SessionGate } from "./session";
 import type { MailLocation } from "./mail-data";
 import {
   initialHash,
@@ -25,20 +27,28 @@ const Mailbox = lazy(() => import("./mailbox"));
 const inboxPath = "/$folder/{-$messageId}";
 const home = { to: inboxPath, params: { folder: "inbox" }, search: {}, replace: true } as const;
 const rootRoute = createRootRoute({
-  notFoundComponent: () => (
-    <main className="entry-screen">
-      <a href="#/inbox">Open inbox</a>
-    </main>
-  ),
-  errorComponent: () => (
-    <main className="entry-screen">
-      <section className="entry-content">
-        <h1>Couldn’t open inbox</h1>
-        <a href="/">Reload Rookery</a>
-      </section>
-    </main>
-  ),
+  notFoundComponent: NotFound,
+  errorComponent: InboxError,
 });
+
+function NotFound() {
+  const { t } = useTranslation();
+  return (
+    <Entry>
+      <a href="#/inbox">{t("session.open")}</a>
+    </Entry>
+  );
+}
+
+function InboxError() {
+  const { t } = useTranslation();
+  return (
+    <Entry>
+      <h1>{t("session.openFailed")}</h1>
+      <a href="/">{t("session.reload")}</a>
+    </Entry>
+  );
+}
 
 const mailRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -81,6 +91,7 @@ function navigate({ folder, messageId, filters }: MailLocation, replace = false)
 }
 
 function MailRoute() {
+  const { t } = useTranslation();
   const params = mailRoute.useParams();
   const filters = mailRoute.useSearch();
   return (
@@ -88,9 +99,9 @@ function MailRoute() {
       {(actions) => (
         <Suspense
           fallback={
-            <main className="entry-screen" role="status">
-              Opening inbox…
-            </main>
+            <Entry>
+              <p role="status">{t("session.opening")}</p>
+            </Entry>
           }
         >
           <Mailbox

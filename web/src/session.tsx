@@ -8,9 +8,12 @@ import {
 } from "@tanstack/react-query";
 import { ArrowRight, RotateCw } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ApiError, request } from "./api";
+import { LanguageSelect } from "./components/language-select";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
+import { requestError } from "./request-error";
 
 const sessionKey = ["session"] as const;
 const authClient = new QueryClient();
@@ -22,22 +25,27 @@ function setSession(authenticated: boolean) {
   authClient.setQueryData<Session>(sessionKey, { authenticated });
 }
 
-function Entry({ children }: { children: ReactNode }) {
+export function Entry({ children }: { children: ReactNode }) {
   return (
     <main className="entry-screen">
       <section className="entry-content">
-        <div className="entry-brand">
-          <img src="/icons/rookery.svg" width="28" height="28" alt="" />
-          Rookery
-        </div>
-        {children}
+        <header className="entry-toolbar">
+          <div className="entry-brand">
+            <img src="/icons/rookery.svg" width="29" height="29" alt="" />
+            Rookery
+          </div>
+          <LanguageSelect />
+        </header>
+        <div className="entry-panel">{children}</div>
       </section>
     </main>
   );
 }
 
 function SignIn() {
+  const { t } = useTranslation();
   const password = useRef<HTMLInputElement>(null);
+  const [missingPassword, setMissingPassword] = useState(false);
   const login = useMutation(
     {
       mutationFn: (value: string) => request<void>("/api/login", { body: { password: value } }),
@@ -51,16 +59,19 @@ function SignIn() {
     },
     authClient,
   );
+  const error = missingPassword
+    ? t("session.requiredPassword")
+    : login.error && requestError(t, login.error);
   return (
     <Entry>
-      <h1>Sign in</h1>
+      <h1>{t("session.signIn")}</h1>
       <form
         onSubmit={(event) => {
           event.preventDefault();
           if (password.current && !login.isPending) login.mutate(password.current.value);
         }}
       >
-        <label htmlFor="password">Password</label>
+        <label htmlFor="password">{t("session.password")}</label>
         <Input
           ref={password}
           id="password"
@@ -70,19 +81,25 @@ function SignIn() {
           autoComplete="current-password"
           autoFocus
           readOnly={login.isPending}
-          aria-invalid={login.isError || undefined}
-          aria-describedby={login.isError ? "login-error" : undefined}
+          aria-invalid={Boolean(error) || undefined}
+          aria-describedby={error ? "login-error" : undefined}
+          onInvalid={(event) => {
+            event.preventDefault();
+            setMissingPassword(true);
+            password.current?.focus();
+          }}
           onChange={() => {
+            setMissingPassword(false);
             if (login.isError) login.reset();
           }}
         />
-        {login.error && (
+        {error && (
           <p className="entry-error" id="login-error" role="alert">
-            {login.error.message}
+            {error}
           </p>
         )}
         <Button type="submit" disabled={login.isPending}>
-          {login.isPending ? "Signing in…" : "Sign in"}
+          {login.isPending ? t("session.signingIn") : t("session.signIn")}
           <ArrowRight />
         </Button>
       </form>
@@ -98,6 +115,7 @@ function PrivateSession({
   children: (actions: SessionActions) => ReactNode;
   onEnd: () => void;
 }) {
+  const { t } = useTranslation();
   const active = useRef(true);
   const end = useRef(onEnd);
   end.current = onEnd;
@@ -135,9 +153,11 @@ function PrivateSession({
       {children({ onLogout: () => logout.mutate(), signingOut: logout.isPending })}
       {logout.isError && (
         <div className="session-notice" role="alert">
-          Couldn’t sign out. {logout.error.message}
+          <p>
+            {t("session.logoutFailed")} {requestError(t, logout.error)}
+          </p>
           <Button variant="outline" size="sm" onClick={() => logout.reset()}>
-            Dismiss
+            {t("common.dismiss")}
           </Button>
         </div>
       )}
@@ -152,6 +172,7 @@ export function SessionGate({
   children: (actions: SessionActions) => ReactNode;
   resetLocation: () => void;
 }) {
+  const { t } = useTranslation();
   const channel = useRef<BroadcastChannel | null>(null);
   const session = useQuery(
     {
@@ -181,19 +202,19 @@ export function SessionGate({
   if (!session.data) {
     return (
       <Entry>
-        <h1>Open inbox</h1>
+        <h1>{t("session.open")}</h1>
         {session.isError ? (
           <>
             <p className="entry-error" role="alert">
-              {session.error.message}
+              {requestError(t, session.error)}
             </p>
             <Button variant="outline" onClick={() => void session.refetch()}>
               <RotateCw />
-              Try again
+              {t("common.retry")}
             </Button>
           </>
         ) : (
-          <p role="status">Checking session…</p>
+          <p role="status">{t("session.checking")}</p>
         )}
       </Entry>
     );

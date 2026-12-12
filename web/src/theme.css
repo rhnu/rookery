@@ -10,12 +10,16 @@
 :root {
   color-scheme: light dark;
   --background: #fff;
-  --foreground: #191919;
+  --sidebar: #fafafa;
+  --unread: #0068d6;
+  --starred: #cc8000;
+  --surface-shadow: 0 3px 5px #00000006, 0 10px 32px #00000012;
+  --foreground: #171717;
   --muted: #f5f5f5;
-  --muted-foreground: #626262;
-  --border: #e4e4e4;
+  --muted-foreground: #5e5e5e;
+  --border: #e6e6e6;
   --input: #d4d4d4;
-  --accent: #eee;
+  --accent: #efefef;
   --accent-foreground: #171717;
   --primary: #191919;
   --primary-foreground: #fff;
@@ -24,13 +28,17 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #151515;
+    --background: #0a0a0a;
+    --sidebar: #111;
+    --unread: #52a8ff;
+    --starred: #ffb224;
+    --surface-shadow: 0 4px 24px #0006;
     --foreground: #ededed;
-    --muted: #202020;
+    --muted: #1a1a1a;
     --muted-foreground: #aaa;
-    --border: #333;
+    --border: #2b2b2b;
     --input: #484848;
-    --accent: #2c2c2c;
+    --accent: #252525;
     --accent-foreground: #fafafa;
     --primary: #eee;
     --primary-foreground: #141414;
@@ -39,7 +47,10 @@
   }
 }
 @theme inline {
-  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans:
+    "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
@@ -75,6 +86,15 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
+  /* Route changes focus static headings to announce the new view. */
+  :is(h1, h2)[tabindex="-1"] {
+    outline: none;
+  }
+  @media (prefers-color-scheme: dark) {
+    img[src="/icons/rookery.svg"] {
+      filter: invert(1);
+    }
+  }
   #root {
     isolation: isolate;
   }
@@ -88,51 +108,75 @@
     }
   }
 }
-.entry-screen {
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
+:root:lang(zh-CN) :is(.mail-dialog-title, .mail-folder-bar h1, .mail-state-title) {
+  letter-spacing: normal;
 }
-.entry-content {
-  width: min(100%, 300px);
-}
-.entry-brand {
-  display: flex;
+.language-select {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  gap: 9px;
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.04em;
-  margin-bottom: 36px;
+  font-size: 13px;
+  color: var(--foreground);
 }
-.entry-content h1 {
-  margin-bottom: 20px;
-  font-size: 27px;
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.05em;
+.language-select svg {
+  position: absolute;
+  pointer-events: none;
+  color: var(--muted-foreground);
+}
+.language-select svg:first-child {
+  left: 10px;
+}
+.language-select svg:last-child {
+  right: 8px;
+}
+.language-select select {
+  width: 126px;
+  height: 36px;
+  appearance: none;
+  border: 1px solid var(--input);
+  border-radius: 7px;
+  padding-inline: 32px 24px;
+  cursor: pointer;
+  background: var(--background);
+}
+.language-select select:hover {
+  border-color: var(--muted-foreground);
 }
 .entry-content form {
   display: grid;
   gap: 9px;
 }
 .entry-content label {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 550;
 }
 .entry-content input {
-  height: 40px;
+  height: 42px;
 }
 .entry-content button {
-  min-height: 38px;
-  margin-top: 7px;
+  min-height: 42px;
+  margin-top: 10px;
 }
-.entry-content p {
-  font-size: 14px;
-}
-.entry-error {
+.entry-panel .entry-error {
   color: var(--destructive);
+}
+@media (pointer: coarse) {
+  .language-select select,
+  .entry-content button,
+  .entry-content input {
+    min-height: 44px;
+  }
+}
+.session-notice,
+.mail-notice,
+.mail-menu,
+.mail-popover,
+.mail-dialog {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: var(--surface-shadow);
 }
 .session-notice {
   position: fixed;
@@ -146,8 +190,5 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--background);
-  box-shadow: 0 3px 16px #0002;
+  font-size: 13px;
 }

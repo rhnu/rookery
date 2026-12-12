@@ -1,7 +1,7 @@
 // Bump this version when one of the offline assets changes.
-const offlineCache = "rookery-offline-v2";
+const offlineCache = "rookery-offline-v3";
 const offlinePage = "/offline.html";
-const offlineAssets = [offlinePage, "/offline.css", "/icons/rookery.svg"];
+const offlineAssets = [offlinePage, "/entry.css", "/language.js", "/icons/rookery.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -33,7 +33,7 @@ self.addEventListener("fetch", (event) => {
   const opensInbox = request.mode === "navigate" && url.pathname === "/";
   if (!opensInbox && (url.search || !offlineAssets.includes(url.pathname))) return;
 
-  // Only the public offline page and its artwork are available without a connection.
+  // Only the public offline page and its assets are available without a connection.
   event.respondWith(fetch(request).catch(async () => {
     const fallback = opensInbox ? offlinePage : url.pathname;
     return await caches.match(fallback, { cacheName: offlineCache }) ?? Response.error();

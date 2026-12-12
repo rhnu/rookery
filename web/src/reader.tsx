@@ -1,11 +1,13 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
+import type { TFunction } from "i18next";
 import {
   ArrowLeft,
   ChevronDown,
   CircleAlert,
   Clock3,
   Download,
+  File,
   Folder,
   FolderInput,
   Inbox,
@@ -15,56 +17,55 @@ import {
   MailOpen,
   Paperclip,
   RotateCcw,
+  Shield,
   Star,
   Trash2,
   X,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type Ref } from "react";
+import { useTranslation } from "react-i18next";
 import { Button } from "./components/ui/button";
-import { IconButton, MailState, MailTime, mailSubject } from "./mail-controls";
+import { IconButton, MailState, MailTime, splitSender } from "./mail-controls";
 import type {
   ExternalResource,
   Folder as MailFolder,
   MessageChange,
   MessageDetail,
 } from "./mail-data";
+import "./reader.css";
 
-export function messageActions(message: MessageDetail) {
+export function messageActions(message: MessageDetail, t: TFunction) {
   return {
     star: {
-      label: message.starred ? "Remove star" : "Star message",
+      label: t(message.starred ? "actions.unstar" : "actions.star"),
       icon: Star,
       change: { action: "star", value: !message.starred } as const,
     },
     read: {
-      label: message.read ? "Mark as unread" : "Mark as read",
+      label: t(message.read ? "reader.markUnread" : "reader.markRead"),
       icon: message.read ? Mail : MailOpen,
       change: { action: "read", value: !message.read } as const,
     },
     filing:
       message.folder === "trash"
-        ? { label: "Restore message", icon: RotateCcw, change: { action: "restore" } as const }
-        : { label: "Move to Trash", icon: Trash2, change: { action: "trash" } as const },
+        ? { label: t("reader.restore"), icon: RotateCcw, change: { action: "restore" } as const }
+        : { label: t("reader.trash"), icon: Trash2, change: { action: "trash" } as const },
   };
 }
 
-export function moveDestinations(message: MessageDetail, folders: MailFolder[]) {
+export function moveDestinations(message: MessageDetail, folders: MailFolder[], t: TFunction) {
   if (message.folder === "trash") return [];
   return [
-    { id: "inbox", name: "Inbox", icon: Inbox },
+    { id: "inbox", name: t("folders.inbox"), icon: Inbox },
     ...folders.map((folder) => ({ id: String(folder.id), name: folder.name, icon: Folder })),
   ].filter((folder) => folder.id !== message.folder);
 }
 
-const fileSize = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-
-function attachmentSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${fileSize.format(bytes / 1024)} KB`;
-  return `${fileSize.format(bytes / 1024 ** 2)} MB`;
+function attachmentSize(bytes: number, numberFormat: Intl.NumberFormat) {
+  if (bytes < 1024) return `${numberFormat.format(bytes)} B`;
+  if (bytes < 1024 ** 2) return `${numberFormat.format(bytes / 1024)} KB`;
+  return `${numberFormat.format(bytes / 1024 ** 2)} MB`;
 }
-
-const resourceKinds = { image: "Image", stylesheet: "Stylesheet", font: "Font" } as const;
 
 function isHttps(resource: ExternalResource) {
   return resource.url.startsWith("https://");
@@ -77,13 +78,16 @@ function ExternalResources({
   resources: ExternalResource[];
   button: Ref<HTMLButtonElement>;
 }) {
+  const { t } = useTranslation();
+
   return (
     <Dialog.Root>
       <Dialog.Trigger
         ref={button}
         render={
           <Button size="sm" variant="ghost">
-            <List /> External resources ({resources.length})
+            <List aria-hidden="true" />{" "}
+            {t("reader.externalResourcesCount", { count: resources.length })}
           </Button>
         }
       />
@@ -92,28 +96,30 @@ function ExternalResources({
         <Dialog.Viewport className="mail-overlay-viewport">
           <Dialog.Popup className="mail-dialog mail-resources-dialog" data-mail-reader-dialog="">
             <div className="mail-dialog-header">
-              <Dialog.Title className="mail-dialog-title">External resources</Dialog.Title>
+              <Dialog.Title className="mail-dialog-title">
+                {t("reader.externalResources")}
+              </Dialog.Title>
               <Dialog.Close
                 render={
-                  <IconButton label="Close external resources">
-                    <X />
+                  <IconButton label={t("reader.closeExternalResources")}>
+                    <X aria-hidden="true" />
                   </IconButton>
                 }
               />
             </div>
-            <Dialog.Description>
-              These addresses are declared directly in the HTML message.
-            </Dialog.Description>
+            <Dialog.Description>{t("reader.externalResourcesDescription")}</Dialog.Description>
             <ul
               className="mail-resources-list"
-              aria-label="External resource addresses"
+              aria-label={t("reader.externalResourceAddresses")}
               tabIndex={0}
             >
               {resources.map((resource) => (
                 <li key={`${resource.kind}:${resource.url}`}>
-                  <span className="mail-resource-kind">{resourceKinds[resource.kind]}</span>
+                  <span className="mail-resource-kind">
+                    {t(`reader.resourceKinds.${resource.kind}`)}
+                  </span>
                   {!isHttps(resource) && (
-                    <span className="mail-resource-blocked">Always blocked (requires HTTPS)</span>
+                    <span className="mail-resource-blocked">{t("reader.alwaysBlocked")}</span>
                   )}
                   <code>{resource.url}</code>
                 </li>
@@ -137,6 +143,7 @@ function MessageContent({
   autoLoadRemote: boolean;
   refresh: () => void;
 }) {
+  const { t, i18n } = useTranslation();
   const [format, setFormat] = useState<"text" | "html">("html");
   const [allowRemoteOnce, setAllowRemoteOnce] = useState(false);
   const resourcesButton = useRef<HTMLButtonElement>(null);
@@ -145,11 +152,11 @@ function MessageContent({
     return (
       <MailState
         icon={<Clock3 />}
-        title="Processing message"
-        description="The body and attachments will be available when processing finishes."
+        title={t("reader.processing")}
+        description={t("reader.processingDescription")}
         action={
           <Button size="sm" variant="outline" disabled={fetching} onClick={refresh}>
-            {fetching ? "Refreshing…" : "Refresh message"}
+            {t(fetching ? "reader.refreshing" : "reader.refresh")}
           </Button>
         }
       />
@@ -161,8 +168,8 @@ function MessageContent({
       <MailState
         error
         icon={<CircleAlert />}
-        title="Couldn’t process this message"
-        description="The body and attachments are unavailable."
+        title={t("reader.processingFailed")}
+        description={t("reader.processingFailedDescription")}
       />
     );
   }
@@ -173,19 +180,15 @@ function MessageContent({
   const hasHttps = resources.some(isHttps);
   const remoteMode = hasHttps ? (allowRemoteOnce ? "once" : autoLoadRemote ? "auto" : null) : null;
   const bodyUrl = `/api/messages/${message.id}/body${remoteMode ? `?remote=${remoteMode}` : ""}`;
+  const fileSize = new Intl.NumberFormat(i18n.resolvedLanguage, { maximumFractionDigits: 1 });
 
   return (
     <>
       {(showFormats || resources.length > 0) && (
         <div className="mail-body-controls">
           {showFormats && (
-            <div className="mail-body-formats" role="group" aria-label="Message format">
-              {(
-                [
-                  ["html", "HTML"],
-                  ["text", "Plain text"],
-                ] as const
-              ).map(([value, label]) => (
+            <div className="mail-body-formats" role="group" aria-label={t("reader.format")}>
+              {(["html", "text"] as const).map((value) => (
                 <Button
                   key={value}
                   size="sm"
@@ -193,7 +196,7 @@ function MessageContent({
                   aria-pressed={format === value}
                   onClick={() => setFormat(value)}
                 >
-                  {label}
+                  {t(`reader.formats.${value}`)}
                 </Button>
               ))}
             </div>
@@ -205,7 +208,10 @@ function MessageContent({
       )}
       {showHtml && resources.length > 0 && (
         <div className="mail-remote-content">
-          <p role="status">{remoteMode ? "HTTPS content allowed" : "Remote content blocked"}</p>
+          <p role="status">
+            <Shield size={16} aria-hidden="true" />
+            {t(remoteMode ? "reader.remoteAllowed" : "reader.remoteBlocked")}
+          </p>
           {hasHttps && !remoteMode && (
             <Button
               size="sm"
@@ -215,7 +221,7 @@ function MessageContent({
                 setAllowRemoteOnce(true);
               }}
             >
-              Load remote content
+              {t("reader.loadRemote")}
             </Button>
           )}
         </div>
@@ -224,7 +230,7 @@ function MessageContent({
         <iframe
           key={bodyUrl}
           className="mail-html-frame"
-          title="HTML message body"
+          title={t("reader.htmlBody")}
           sandbox="allow-popups allow-popups-to-escape-sandbox"
           referrerPolicy="no-referrer"
           src={bodyUrl}
@@ -232,29 +238,34 @@ function MessageContent({
       ) : message.text ? (
         <div className="mail-plain-body">{message.text}</div>
       ) : (
-        <p className="mail-empty-body">This message has no body.</p>
+        <p className="mail-empty-body">{t("reader.emptyBody")}</p>
       )}
       {message.attachments.length > 0 && (
         <section className="mail-attachments" aria-labelledby="mail-attachments-title">
           <h3 id="mail-attachments-title">
-            <Paperclip size={15} /> Attachments <span>({message.attachments.length})</span>
+            <Paperclip size={18} aria-hidden="true" />
+            {t("reader.attachments", { count: message.attachments.length })}
           </h3>
           <ul>
-            {message.attachments.map((attachment) => (
-              <li key={attachment.part}>
-                <a
-                  href={`/api/messages/${message.id}/attachments/${attachment.part}`}
-                  download
-                  aria-label={`Download ${attachment.name}, ${attachmentSize(attachment.size)}`}
-                >
-                  <span className="mail-attachment-file">
-                    <strong title={attachment.name}>{attachment.name}</strong>
-                    <span>{attachmentSize(attachment.size)}</span>
-                  </span>
-                  <Download size={16} aria-hidden="true" />
-                </a>
-              </li>
-            ))}
+            {message.attachments.map((attachment) => {
+              const size = attachmentSize(attachment.size, fileSize);
+              return (
+                <li key={attachment.part}>
+                  <a
+                    href={`/api/messages/${message.id}/attachments/${attachment.part}`}
+                    download
+                    aria-label={t("reader.downloadAttachment", { name: attachment.name, size })}
+                  >
+                    <File size={22} aria-hidden="true" />
+                    <span className="mail-attachment-file">
+                      <strong>{attachment.name}</strong>
+                      <span>{size}</span>
+                    </span>
+                    <Download size={18} aria-hidden="true" />
+                  </a>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -287,6 +298,7 @@ export default function MailReader({
   onRecipientFilter: (recipient: string) => void;
   refresh: () => void;
 }) {
+  const { t } = useTranslation();
   const back = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -302,26 +314,27 @@ export default function MailReader({
 
   if (!messageId) {
     return (
-      <section className="mail-reader mail-reader-idle" aria-label="Message reader">
+      <section className="mail-reader mail-reader-idle" aria-label={t("reader.label")}>
         <MailState
           icon={<Mail />}
-          title="Select a message"
-          description="Choose a message from the list to read it here."
+          title={t("reader.idle")}
+          description={t("reader.idleDescription")}
         />
       </section>
     );
   }
 
-  const actions = message && messageActions(message);
-  const destinations = message ? moveDestinations(message, folders) : [];
+  const actions = message && messageActions(message, t);
+  const destinations = message ? moveDestinations(message, folders, t) : [];
+  const sender = splitSender(message?.sender || t("common.unknownSender"));
   return (
-    <section className="mail-reader" aria-label="Message reader">
+    <section className="mail-reader" aria-label={t("reader.label")}>
       <div className="mail-reader-toolbar">
-        <Button ref={back} size="sm" variant="ghost" onClick={onClose} title="Back to messages">
-          <ArrowLeft /> <span>Back</span>
+        <Button ref={back} variant="ghost" onClick={onClose} title={t("actions.back")}>
+          <ArrowLeft className="size-[18px]" aria-hidden="true" /> {t("reader.back")}
         </Button>
         {message && actions && (
-          <div className="mail-reader-actions" role="group" aria-label="Message actions">
+          <div className="mail-reader-actions" role="group" aria-label={t("reader.actions")}>
             <IconButton
               label={actions.star.label}
               data-starred={message.starred || undefined}
@@ -329,40 +342,39 @@ export default function MailReader({
               aria-disabled={pending}
               onClick={() => onChange(message.id, actions.star.change)}
             >
-              <actions.star.icon />
+              <actions.star.icon className="size-5" aria-hidden="true" />
             </IconButton>
             <IconButton
               label={actions.read.label}
               aria-disabled={pending}
               onClick={() => onChange(message.id, actions.read.change)}
             >
-              <actions.read.icon />
+              <actions.read.icon className="size-5" aria-hidden="true" />
             </IconButton>
-            <span className="mail-toolbar-divider" />
             {destinations.length > 0 && (
               <Menu.Root>
                 <Menu.Trigger
                   disabled={pending}
-                  aria-label="Move message to folder"
-                  title="Move message to folder"
+                  aria-label={t("reader.moveToFolder")}
+                  title={t("reader.moveToFolder")}
                   render={
-                    <Button size="sm" variant="ghost">
-                      <FolderInput />
-                      <ChevronDown size={12} />
+                    <Button variant="ghost">
+                      <FolderInput className="size-5" aria-hidden="true" />
+                      <ChevronDown className="size-3" aria-hidden="true" />
                     </Button>
                   }
                 />
                 <Menu.Portal>
                   <Menu.Positioner className="mail-menu-positioner" sideOffset={6} align="end">
                     <Menu.Popup className="mail-menu">
-                      <div className="mail-menu-label">Move to</div>
+                      <div className="mail-menu-label">{t("reader.moveTo")}</div>
                       {destinations.map(({ id, name, icon: Icon }) => (
                         <Menu.Item
                           key={id}
                           className="mail-menu-item"
                           onClick={() => onChange(message.id, { action: "move", folder: id })}
                         >
-                          <Icon size={15} />
+                          <Icon size={15} aria-hidden="true" />
                           <span>{name}</span>
                         </Menu.Item>
                       ))}
@@ -376,7 +388,7 @@ export default function MailReader({
               aria-disabled={pending}
               onClick={() => onChange(message.id, actions.filing.change)}
             >
-              <actions.filing.icon />
+              <actions.filing.icon className="size-5" aria-hidden="true" />
             </IconButton>
           </div>
         )}
@@ -385,36 +397,50 @@ export default function MailReader({
         {message ? (
           <article className="mail-detail">
             <header className="mail-detail-header">
-              <h2 ref={heading} tabIndex={-1}>
-                {mailSubject(message.subject)}
+              <h2 ref={heading} tabIndex={-1} dir="auto">
+                {message.subject || t("common.noSubject")}
               </h2>
-              <dl>
-                <dt>From</dt>
-                <dd>{message.sender || "Unknown sender"}</dd>
-                <dt>Delivered to</dt>
-                <dd>
-                  {message.recipient ? (
-                    <button
-                      className="mail-recipient-link"
-                      type="button"
-                      title="Filter by this recipient"
-                      onClick={() => onRecipientFilter(message.recipient)}
-                    >
-                      {message.recipient}
-                    </button>
-                  ) : (
-                    "Unknown recipient"
-                  )}
-                </dd>
-                <dt>Received</dt>
-                <dd>
-                  <MailTime timestamp={message.received_at} />
-                </dd>
+              <dl className="mail-detail-metadata">
+                <div className="mail-detail-sender">
+                  <dt className="sr-only">{t("reader.from")}</dt>
+                  <dd>
+                    <strong>{sender.name}</strong>
+                    {sender.address && (
+                      <>
+                        {" "}
+                        <span>{sender.address}</span>
+                      </>
+                    )}
+                  </dd>
+                </div>
+                <div className="mail-detail-received">
+                  <dt className="sr-only">{t("reader.received")}</dt>
+                  <dd>
+                    <MailTime timestamp={message.received_at} />
+                  </dd>
+                </div>
+                <div className="mail-detail-recipient">
+                  <dt>{t("common.deliveredTo")}</dt>
+                  <dd>
+                    {message.recipient ? (
+                      <button
+                        className="mail-recipient-link"
+                        type="button"
+                        title={t("filters.recipient", { address: message.recipient })}
+                        onClick={() => onRecipientFilter(message.recipient)}
+                      >
+                        {message.recipient}
+                      </button>
+                    ) : (
+                      t("common.unknownRecipient")
+                    )}
+                  </dd>
+                </div>
               </dl>
             </header>
             {error && (
               <p className="mail-inline-error" role="alert">
-                Couldn’t refresh the message. {error}
+                {t("reader.refreshFailed", { error })}
               </p>
             )}
             <MessageContent
@@ -428,16 +454,16 @@ export default function MailReader({
           <MailState
             error
             icon={<CircleAlert />}
-            title="Couldn’t open the message"
+            title={t("reader.openFailed")}
             description={error}
             action={
               <Button size="sm" variant="outline" disabled={fetching} onClick={refresh}>
-                Try again
+                {t("common.retry")}
               </Button>
             }
           />
         ) : (
-          <MailState icon={<LoaderCircle className="mail-spinner" />} title="Loading message…" />
+          <MailState icon={<LoaderCircle className="mail-spinner" />} title={t("reader.loading")} />
         )}
       </div>
     </section>

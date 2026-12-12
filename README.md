@@ -4,6 +4,8 @@ Rookery is a single-user web inbox for your own domain. Cloudflare Email Routing
 
 All aliases share one inbox. Filter by the actual delivery address, including blind copies, or by unread status. Search the sender, subject and body, download attachments, star messages, create folders, and restore messages from Trash.
 
+Rookery uses the first Chinese or English language in your browser preferences and defaults to English if neither is listed. Choose **简体中文** or **English** on the sign-in screen or in **Settings**. The choice is saved in this browser and also applies to the offline page. Messages and custom folder names keep their original text.
+
 Press `/` to focus search, `J` or `K` to move through the message list, and `Enter` to open the focused message. Open the command palette with `Ctrl+K` on Windows or Linux and `Cmd+K` on macOS.
 
 Open the inbox over HTTPS to install it as a standalone app. On iPhone, use Safari's **Share → Add to Home Screen** and enable **Open as Web App** if prompted. In Chrome or Edge, use the install option in the browser menu. Opening the app offline shows a retry page. Reading mail and downloading attachments require a connection.

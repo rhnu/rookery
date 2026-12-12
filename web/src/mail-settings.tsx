@@ -2,6 +2,8 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Switch } from "@base-ui/react/switch";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, type ComponentProps } from "react";
+import { useTranslation } from "react-i18next";
+import { LanguageSelect } from "./components/language-select";
 import { request } from "./api";
 import { Button } from "./components/ui/button";
 
@@ -62,6 +64,7 @@ export function MailSettingsDialog({
   finalFocus: ComponentProps<typeof Dialog.Popup>["finalFocus"];
   settings: ReturnType<typeof useMailSettings>;
 }) {
+  const { t } = useTranslation();
   const done = useRef<HTMLButtonElement>(null);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -73,10 +76,14 @@ export function MailSettingsDialog({
             initialFocus={done}
             finalFocus={finalFocus}
           >
-            <Dialog.Title className="mail-dialog-title">Settings</Dialog.Title>
+            <Dialog.Title className="mail-dialog-title">{t("settings.title")}</Dialog.Title>
+            <div className="mail-setting">
+              <label htmlFor="mail-language">{t("settings.localLanguage")}</label>
+              <LanguageSelect id="mail-language" />
+            </div>
             <div className="mail-setting">
               <label htmlFor="mail-auto-load-remote" id="mail-auto-load-remote-label">
-                Automatically load remote content
+                {t("settings.remote")}
               </label>
               <Switch.Root
                 id="mail-auto-load-remote"
@@ -89,22 +96,19 @@ export function MailSettingsDialog({
               >
                 <Switch.Thumb className="mail-setting-switch-thumb" />
               </Switch.Root>
-              <p id="mail-auto-load-remote-description">
-                Applies to this mailbox on all devices. Loading remote content can reveal your IP
-                address and let senders know you opened a message.
-              </p>
+              <p id="mail-auto-load-remote-description">{t("settings.privacy")}</p>
             </div>
             <div className="mail-dialog-actions mail-settings-actions">
               <div className="mail-settings-status">
                 {save.isError && (
                   <p className="mail-inline-error" role="alert">
-                    Couldn’t confirm the change.
+                    {t("settings.saveFailed")}
                   </p>
                 )}
                 {query.isError ? (
                   <>
                     <p className="mail-inline-error" role="alert">
-                      Couldn’t load settings.
+                      {t("settings.loadFailed")}
                     </p>
                     <Button
                       size="sm"
@@ -112,20 +116,20 @@ export function MailSettingsDialog({
                       disabled={query.isFetching}
                       onClick={() => void query.refetch()}
                     >
-                      Try again
+                      {t("common.retry")}
                     </Button>
                   </>
                 ) : save.isPending ? (
-                  <p role="status">Saving…</p>
+                  <p role="status">{t("settings.saving")}</p>
                 ) : query.isPending ? (
-                  <p role="status">Loading settings…</p>
+                  <p role="status">{t("settings.loading")}</p>
                 ) : null}
               </div>
               <Dialog.Close
                 ref={done}
                 render={
                   <Button size="sm" variant="outline">
-                    Done
+                    {t("common.done")}
                   </Button>
                 }
               />

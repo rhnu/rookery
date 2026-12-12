@@ -16,9 +16,10 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
-import { IconButton, MailState, MailTime, mailSubject } from "./mail-controls";
+import { IconButton, MailState, MailTime, splitSender } from "./mail-controls";
 import type { MailFilters, MailLocation, MessageSummary } from "./mail-data";
 import { mailHref } from "./navigation";
 
@@ -44,6 +45,7 @@ export function MailFiltersForm({
   searchInput: RefObject<HTMLInputElement | null>;
   onApply: (filters: MailFilters) => void;
 }) {
+  const { t } = useTranslation();
   const [searchDraft, setSearchDraft] = useState(filters.q ?? "");
   const [recipientDraft, setRecipientDraft] = useState(filters.recipient ?? "");
   const [unreadDraft, setUnreadDraft] = useState(filters.unread === true);
@@ -96,7 +98,7 @@ export function MailFiltersForm({
           <Search aria-hidden="true" size={16} />
           <input
             ref={searchInput}
-            aria-label="Search messages"
+            aria-label={t("actions.search")}
             aria-keyshortcuts="/"
             value={searchDraft}
             onChange={(event) => scheduleSearch(event.target.value)}
@@ -108,7 +110,7 @@ export function MailFiltersForm({
               composing.current = false;
               scheduleSearch(event.currentTarget.value);
             }}
-            placeholder="Search messages"
+            placeholder={t("actions.search")}
             type="search"
             autoComplete="off"
           />
@@ -127,8 +129,8 @@ export function MailFiltersForm({
           <Popover.Trigger
             className="mail-filters-trigger"
             data-mail-icon=""
-            aria-label="Message filters"
-            title="Message filters"
+            aria-label={t("filters.open")}
+            title={t("filters.open")}
             data-filtered={Boolean(filters.recipient || filters.unread !== undefined) || undefined}
             render={
               <Button variant="outline" size="icon-sm">
@@ -139,7 +141,7 @@ export function MailFiltersForm({
           <Popover.Portal>
             <Popover.Positioner className="mail-menu-positioner" sideOffset={7} align="end">
               <Popover.Popup className="mail-popover">
-                <Popover.Title className="mail-popover-title">Filters</Popover.Title>
+                <Popover.Title className="mail-popover-title">{t("filters.title")}</Popover.Title>
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
@@ -152,10 +154,10 @@ export function MailFiltersForm({
                     setAdvancedOpen(false);
                   }}
                 >
-                  <label htmlFor="mail-filter-recipient">Delivered to</label>
+                  <label htmlFor="mail-filter-recipient">{t("common.deliveredTo")}</label>
                   <Input
                     id="mail-filter-recipient"
-                    placeholder="Exact email address"
+                    placeholder={t("filters.address")}
                     value={recipientDraft}
                     onChange={(event) => setRecipientDraft(event.target.value)}
                     type="search"
@@ -169,10 +171,10 @@ export function MailFiltersForm({
                       checked={unreadDraft}
                       onChange={(event) => setUnreadDraft(event.target.checked)}
                     />
-                    Unread only
+                    {t("filters.unreadOnly")}
                   </label>
                   <Button size="sm" type="submit">
-                    Apply filters
+                    {t("filters.apply")}
                   </Button>
                 </form>
               </Popover.Popup>
@@ -181,10 +183,10 @@ export function MailFiltersForm({
         </Popover.Root>
       </div>
       {hasMailFilters(filters) && (
-        <div className="mail-filter-chips" aria-label="Applied filters">
+        <div className="mail-filter-chips" aria-label={t("filters.applied")}>
           {filters.q && (
             <FilterChip
-              label="Remove search filter"
+              label={t("filters.removeSearch")}
               icon={<Search size={13} />}
               onRemove={() => clear("q")}
             >
@@ -193,7 +195,7 @@ export function MailFiltersForm({
           )}
           {filters.recipient && (
             <FilterChip
-              label="Remove recipient filter"
+              label={t("filters.removeRecipient")}
               icon={<AtSign size={13} />}
               onRemove={() => clear("recipient")}
             >
@@ -201,8 +203,8 @@ export function MailFiltersForm({
             </FilterChip>
           )}
           {filters.unread !== undefined && (
-            <FilterChip label="Remove read status filter" onRemove={() => clear("unread")}>
-              {filters.unread ? "Unread" : "Read"}
+            <FilterChip label={t("filters.removeRead")} onRemove={() => clear("unread")}>
+              {filters.unread ? t("filters.unread") : t("filters.read")}
             </FilterChip>
           )}
         </div>
@@ -280,6 +282,7 @@ export function MessageList({
   onRetry,
   onClearFilters,
 }: MessageListProps) {
+  const { t } = useTranslation();
   const { folder, messageId, filters } = location;
   const scroll = useRef<HTMLDivElement>(null);
   const scrollPositions = useRef(new Map<string, number>());
@@ -318,27 +321,25 @@ export function MessageList({
         <MailState
           error
           icon={<CircleAlert />}
-          title="Couldn’t load messages"
+          title={t("messages.loadFailed")}
           description={error}
           action={
             <Button size="sm" variant="outline" onClick={onRetry}>
-              Try again
+              {t("common.retry")}
             </Button>
           }
         />
       ) : pending ? (
-        <MailState icon={<LoaderCircle className="mail-spinner" />} title="Loading messages…" />
+        <MailState icon={<LoaderCircle className="mail-spinner" />} title={t("messages.loading")} />
       ) : items.length === 0 ? (
         <MailState
           icon={filtered ? <Search /> : emptyIcon}
-          title={filtered ? "No matching messages" : "No messages"}
-          description={
-            filtered ? "Change your search or filters to see more results." : emptyDescription
-          }
+          title={filtered ? t("messages.noMatches") : t("messages.empty")}
+          description={filtered ? t("messages.adjust") : emptyDescription}
           action={
             filtered && (
               <Button size="sm" variant="outline" onClick={onClearFilters}>
-                Clear filters
+                {t("filters.clear")}
               </Button>
             )
           }
@@ -346,16 +347,18 @@ export function MessageList({
       ) : null}
       {error && hasData && (
         <div className="mail-list-error" role="alert">
-          <p>Couldn’t refresh messages. {error}</p>
+          <p>
+            {t("messages.refreshFailed")} {error}
+          </p>
           <Button size="sm" variant="outline" onClick={onRetry}>
-            Try again
+            {t("common.retry")}
           </Button>
         </div>
       )}
       <ul
         className="mail-list-items"
         ref={list}
-        aria-label="Messages"
+        aria-label={t("messages.title")}
         onBlur={(event) => {
           if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
             focusedRow.current = undefined;
@@ -378,32 +381,38 @@ export function MessageList({
               aria-current={message.id === messageId ? "true" : undefined}
               onClick={(event) => activateMailLink(event, () => onOpen(message.id))}
             >
-              {!message.read && <span className="sr-only">Unread message</span>}
-              <span className="mail-row-sender" title={message.sender}>
-                {message.sender || "Unknown sender"}
+              {!message.read && <span className="sr-only">{t("messages.unread")}</span>}
+              <span className="sr-only">{message.sender || t("common.unknownSender")}</span>
+              <span
+                className="mail-row-sender"
+                dir="auto"
+                title={message.sender}
+                aria-hidden="true"
+              >
+                {splitSender(message.sender).name || t("common.unknownSender")}
               </span>
               <MailTime timestamp={message.received_at} abbreviated />
-              <span className="mail-row-subject" title={mailSubject(message.subject)}>
-                {mailSubject(message.subject)}
+              <span className="mail-row-subject" dir="auto" title={message.subject || undefined}>
+                {message.subject || t("common.noSubject")}
               </span>
             </a>
             {message.recipient ? (
               <button
                 type="button"
                 className="mail-row-recipient"
-                aria-label={`Filter by recipient ${message.recipient}`}
-                title={`Filter by ${message.recipient}`}
+                aria-label={t("filters.recipient", { address: message.recipient })}
+                title={t("filters.recipient", { address: message.recipient })}
                 onClick={() => onRecipientFilter(message.recipient)}
               >
                 {message.recipient}
               </button>
             ) : (
-              <span className="mail-row-recipient">Unknown recipient</span>
+              <span className="mail-row-recipient">{t("common.unknownRecipient")}</span>
             )}
             <IconButton
               className="mail-row-star"
               data-starred={message.starred || undefined}
-              label={message.starred ? "Remove star" : "Star message"}
+              label={message.starred ? t("actions.unstar") : t("actions.star")}
               aria-pressed={message.starred}
               aria-disabled={pendingChanges.has(message.id)}
               onClick={() => onStar(message.id, !message.starred)}
@@ -417,11 +426,15 @@ export function MessageList({
         <div className="mail-list-pagination">
           {pageError && (
             <p role="alert" className="mail-inline-error">
-              Couldn’t load more messages. {pageError}
+              {t("messages.pageFailed")} {pageError}
             </p>
           )}
           <Button size="sm" variant="outline" disabled={fetchingNext} onClick={onNextPage}>
-            {fetchingNext ? "Loading…" : pageError ? "Try again" : "Load more"}
+            {fetchingNext
+              ? t("messages.loadingMore")
+              : pageError
+                ? t("common.retry")
+                : t("messages.loadMore")}
           </Button>
         </div>
       )}

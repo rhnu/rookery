@@ -1,0 +1,109 @@
+/* The offline page and React session screens share the same frame. */
+.offline {
+  margin: 0;
+  color-scheme: light dark;
+  font: 14px / 1.5 system-ui, sans-serif;
+  color: light-dark(#171717, #ededed);
+}
+
+.offline * { box-sizing: border-box; }
+html:lang(en) .offline [lang="zh-CN"],
+html:lang(zh-CN) .offline [lang="en"] { display: none; }
+
+.entry-screen {
+  --line: var(--border, light-dark(#e6e6e6, #2b2b2b));
+  display: grid;
+  min-height: 100dvh;
+  padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  place-items: center;
+  background: var(--sidebar, light-dark(#fafafa, #111));
+  overflow: clip;
+}
+
+.entry-content {
+  position: relative;
+  width: min(100%, 400px);
+  background: var(--background, light-dark(white, #0a0a0a));
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 6px #00000004;
+}
+
+.entry-toolbar, .entry-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.entry-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-height: 76px;
+  border-bottom: 1px solid var(--line);
+  padding: 16px clamp(16px, 5vw, 28px);
+}
+
+.entry-brand {
+  font-size: 18px;
+  letter-spacing: -0.04em;
+  font-weight: 700;
+}
+
+.entry-panel {
+  padding: clamp(24px, 6vw, 32px) clamp(16px, 5vw, 28px) 32px;
+}
+
+.entry-panel h1 {
+  margin: 0 0 22px;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.045em;
+}
+
+.entry-panel h1:lang(zh-CN) { letter-spacing: normal; }
+
+.entry-panel p {
+  margin: 0;
+  color: var(--muted-foreground, light-dark(#5e5e5e, #aaa));
+  font-size: 14px;
+}
+
+.entry-panel a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  margin-top: 16px;
+  padding-inline: 15px;
+  border-radius: 7px;
+  color: light-dark(white, #171717);
+  background: light-dark(#171717, #eee);
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.entry-panel a:hover { opacity: 0.85; }
+.entry-panel a:focus-visible { outline: 2px solid light-dark(#0068d6, #71b8ff); outline-offset: 2px; }
+
+@media (min-width: 520px) {
+  .entry-content::before, .entry-content::after {
+    position: absolute;
+    inset: -1px;
+    pointer-events: none;
+    content: "";
+  }
+
+  .entry-content::before {
+    inset-inline: -100vw;
+    border-block: 1px solid var(--line);
+  }
+
+  .entry-content::after {
+    inset-block: -100dvh;
+    border-inline: 1px solid var(--line);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .offline .entry-brand img { filter: invert(1); }
+}
